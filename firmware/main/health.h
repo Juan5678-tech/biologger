@@ -56,7 +56,9 @@ public:
     bool usable = false;
 
     // Nouvelle version : protocole d'acquisition modifie.
-    static constexpr uint32_t VERSION = 2;
+    // v3 : periode des rafales reglable (600 s par defaut au lieu de 240 s) ;
+    // une reference construite avec l'ancienne periode n'est pas reprise.
+    static constexpr uint32_t VERSION = 3;
 
     void begin(int64_t utc)
     {
@@ -137,7 +139,7 @@ public:
             return;
         }
 
-        if (s.version == 1) {
+        if (s.version == 1 || s.version == 2) {
             // Ancien protocole : recommencer la reference.
             // Preserver une ancienne alerte encore en attente
             // si l'ancien etat nous a bien ete transmis.

@@ -32,16 +32,18 @@ l'ancienne mémoire sans sauvegarde. Le firmware n'efface jamais automatiquement
 une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
 
 ## Fonctionnement
-- Le tag entre en deep sleep sans annonce ni scan pendant 30 s entre les cycles BLE.
-  Le rail du capteur reste coupé lors des réveils qui ne font pas une rafale.
-- Accéléromètre : 12,5 Hz, ±4 g, 125 échantillons (10 s) toutes les 240 s.
-  Le BMI270 reste arrêté entre les rafales.
-- À chaque cycle BLE : attente initiale aléatoire de 0 à 5 s, annonce connectable
-  pendant 2 à 3 s avec un intervalle de 200 à 300 ms, puis scan passif de 300 à
-  500 ms avec fenêtres de scan de 100 ms. Les durées sont réglables dans menuconfig.
-- Après la phase radio, le BLE est arrêté et le tag dort 30 s. Le cycle recommence
-  toute la journée. Une connexion GATT engagée peut se poursuivre jusqu'à 20 s pour
-  terminer un échange de rapports.
+- Profil « 6 mois » (voir BUDGET_6_MOIS.md) : un réveil par période de rafale,
+  aligné sur l'UTC quand l'heure est connue. Deep sleep entre deux réveils.
+- Accéléromètre : 12,5 Hz, ±4 g, 125 échantillons (10 s) toutes les 600 s par défaut
+  (`BOARTAG_BURST_PERIOD_S`, ancienne valeur 240 s). L'ESP32 est en light sleep
+  pendant le remplissage de la FIFO. Le BMI270 reste arrêté entre les rafales.
+- BLE : un créneau synchronisé sur l'UTC toutes les 3600 s par défaut
+  (`BOARTAG_BLE_SLOT_PERIOD_S`). Tous les tags annoncent (intervalle 200–300 ms) et
+  scannent en passif simultanément pendant 2 s (`BOARTAG_BLE_WINDOW_MS`). Si le
+  contrôleur refuse le mode simultané, repli : ordre annonce/scan tiré au sort.
+  Sans heure UTC, le créneau n'est pas synchronisé.
+- Une connexion GATT engagée peut se poursuivre jusqu'à 20 s pour terminer un échange
+  de rapports.
 - Le tag à ID inférieur initie la connexion; les deux tags échangent leurs rapports
   quotidiens en attente par GATT.
 - Un rapport est acquitté chez l'émetteur seulement après l'enregistrement durable
@@ -55,7 +57,7 @@ une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
 - VeDBA : retrait de la gravité par moyenne glissante sur 25 points (2 s), puis
   moyenne des normes dynamiques; les 24 premiers points de chaque rafale sont exclus.
 - Aucune valeur nulle fabriquée lors d'une rafale manquée ou invalide.
-- GPS L70 : UART GPIO9/10, détection de débit, échéance globale de 100 s,
+- GPS L70 : UART GPIO9/10, détection de débit, échéance globale de 60 s (ancienne : 100 s),
   alimentation coupée ensuite. Une tentative quotidienne après 00:30 UTC.
 - En absence d'heure : une tentative GPS au démarrage puis au plus une par heure,
   avec essai de synchronisation de la borne en repli. Pas de décision santé sans UTC.
@@ -69,7 +71,8 @@ une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
 ## Référence et alerte sanitaire
 48 h exclues à partir de la première UTC fiable, puis 7 journées UTC complètes
 VALIDES pour constituer une référence fixe. Le délai réel peut dépasser 9 jours.
-Chaque jour/fenêtre doit contenir >=288/360 rafales et >=12 rafales par heure.
+Chaque jour/fenêtre doit contenir >=80 % des rafales et >=75 % par heure
+(soit 116/144 et 5/6 avec la période de 600 s ; 288/360 et 12/15 avec 240 s).
 Les moyennes horaires ont un poids égal. Contrôle à chaque clôture d'heure sur
 les 24 dernières heures complètes. VeDBA_24h <=0,80*référence déclenche LOW_ACTIVITY.
 Pas d'attente supplémentaire. La comparaison ODBA/VeDBA justifie une approche
@@ -91,7 +94,8 @@ L'alerte est envoyée avant les rapports. Une réponse 2xx vaut acquittement; le
 serveur doit stocker durablement avant de répondre et dédupliquer par eventId.
 Les alertes attendent le Wi-Fi ou le prochain cycle BLE; le relais peut transmettre
 les rapports en attente vers un autre tag. Une session Wi-Fi quotidienne; les échecs
-sont repris au cycle quotidien suivant. Wi-Fi coupé en fin de session. Budget vérifié entre requêtes : une requête
+sont repris au cycle quotidien suivant. Le Wi-Fi n'est allumé que si la balise de
+la borne a été entendue au créneau BLE. Wi-Fi coupé en fin de session. Budget vérifié entre requêtes : une requête
 en cours peut dépasser le budget restant de son propre timeout de 3 secondes.
 HTTP local non chiffré comme dans le projet initial : ne pas utiliser sur un réseau
 non fiable sans ajouter authentification et TLS. Le CRC32 n'est pas une signature.

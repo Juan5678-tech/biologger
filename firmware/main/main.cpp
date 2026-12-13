@@ -28,9 +28,8 @@ RTC_DATA_ATTR static uint64_t lastEvent=0;
 RTC_DATA_ATTR static uint8_t bootstrapWakeCount=0;
 RTC_DATA_ATTR static uint8_t alertRetryCycles=0;
 RTC_DATA_ATTR static bool rfAllowedState=false,batteryStateInitialized=false;
-RTC_DATA_ATTR static uint32_t burstElapsedSeconds=0;
-RTC_DATA_ATTR static uint32_t previousSleepSeconds=0,previousAwakeSeconds=0;
-RTC_DATA_ATTR static bool burstClockInitialized=false;
+// Reveils sans heure UTC : compteur pour espacer les creneaux BLE non synchronises.
+RTC_DATA_ATTR static uint32_t unsyncedWakes=0;
 static char tagId[24]{};
 static uint32_t tagIdNumeric=0;
 
@@ -362,12 +361,10 @@ extern "C" void app_main()
 
     const bool timerWake = esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER;
     leds::init();
+    // Signal LED au demarrage uniquement. Le clignotement de 300 ms a chaque
+    // reveil (~2 300 fois/jour auparavant) gardait le CPU eveille pour rien.
     if(!timerWake){
         leds::startup();
-    }else{
-        leds::green(true);
-        vTaskDelay(pdMS_TO_TICKS(300));
-        leds::green(false);
     }
 
     trace("LED initialisees et eteintes");
@@ -417,22 +414,32 @@ extern "C" void app_main()
     rtcLoad();
     trace("APRES rtcLoad : UTC=%lld", static_cast<long long>(currentUtc()));
 
-    uint64_t elapsed=0;
-    if(!timerWake||!burstClockInitialized){
-        elapsed=cfg::BURST_PERIOD_S;
-        burstClockInitialized=true;
-    }else{
-        elapsed=static_cast<uint64_t>(burstElapsedSeconds)
-            +previousSleepSeconds+previousAwakeSeconds;
+    // Chaque reveil fait une rafale. Avec l'heure UTC, les reveils sont alignes
+    // sur les multiples de BURST_PERIOD_S ; un sur BLE_SLOT_PERIOD_S/BURST_PERIOD_S
+    // ouvre aussi le creneau BLE commun a tous les tags.
+    const bool sampleDue=true;
+    bool bleDue=!timerWake;
+    int64_t slotStartMs=0;
+    {
+        const int64_t nowMs=utcNowMs();
+        if(nowMs!=0){
+            const int64_t periodMs=int64_t(cfg::BURST_PERIOD_S)*1000LL;
+            const int64_t boundaryMs=((nowMs+periodMs/2)/periodMs)*periodMs;
+            if((boundaryMs/1000LL)%cfg::BLE_SLOT_PERIOD_S==0){
+                bleDue=true;
+                slotStartMs=boundaryMs+int64_t(cfg::WAKE_OFFSET_S)*1000LL;
+            }
+            unsyncedWakes=0;
+        }else{
+            constexpr uint32_t wakesPerSlot=cfg::BLE_SLOT_PERIOD_S/cfg::BURST_PERIOD_S;
+            if(unsyncedWakes++%wakesPerSlot==0)bleDue=true;
+        }
     }
-    const bool sampleDue=elapsed>=cfg::BURST_PERIOD_S;
-    burstElapsedSeconds=static_cast<uint32_t>(elapsed%cfg::BURST_PERIOD_S);
 
     BatteryReading battery{NAN, false, false, false};
     bool rfAllowed = false;
     bool bleReady = false;
     bool stationSeenThisCycle = false;
-    int64_t burstCompletedMono=0;
 
     int64_t nextBattery = 0;
     int64_t nextStatus = 0;
@@ -481,6 +488,24 @@ extern "C" void app_main()
             trace("Autorisation GPS/Wi-Fi : %s", rfAllowed ? "OUI" : "NON");
         }
 
+        // Creneau BLE en PREMIER, avant la rafale, le GPS et le Wi-Fi, pour
+        // que tous les tags l'ouvrent au meme instant.
+        const bool bleAllowed=!battery.valid||battery.volts>cfg::BATTERY_STOP_V;
+        if (bleAllowed && bleDue) {
+            if (slotStartMs != 0) {
+                // Reveil volontairement avance : attendre le debut exact en light sleep.
+                const int64_t waitMs = slotStartMs - utcNowMs();
+                if (waitMs > 0 && waitMs < 120000) {
+                    lightSleepMs(static_cast<uint32_t>(waitMs));
+                }
+            }
+            trace("Creneau BLE : annonce + scan simultanes %u ms",
+                  static_cast<unsigned>(cfg::BLE_WINDOW_MS));
+            bleReady=bleRunCycle(id);
+            if (!bleReady) trace("Cycle BLE indisponible");
+            stationSeenThisCycle=stationRecentlySeen();
+        }
+
         int64_t utc = currentUtc();
         if (utc != 0) {
             health.advance(utc);
@@ -490,7 +515,6 @@ extern "C" void app_main()
             float vedba = NAN;
             trace("AVANT readBurst : acquisition d'environ 10 s");
             const bool burstOk = readBurst(vedba);
-            burstCompletedMono=esp_timer_get_time();
             trace("APRES readBurst : resultat=%d, VeDBA=%.6f",
                   static_cast<int>(burstOk), static_cast<double>(vedba));
 
@@ -523,7 +547,7 @@ extern "C" void app_main()
 
         utc = currentUtc();
         if (utc == 0 && rfAllowed
-            && (bootstrapWakeCount==0 || bootstrapWakeCount>=100)) {
+            && (bootstrapWakeCount==0 || bootstrapWakeCount>=cfg::BURSTS_PER_HOUR)) {
             bootstrapWakeCount=1;
             trace("AVANT acquireGps : acquisition initiale UTC/position");
             const Fix fix = acquireGps();
@@ -551,7 +575,7 @@ extern "C" void app_main()
                     networkDisconnect();
                 }
             }
-        } else if (utc == 0 && bootstrapWakeCount<100) {
+        } else if (utc == 0 && bootstrapWakeCount<cfg::BURSTS_PER_HOUR) {
             ++bootstrapWakeCount;
         } else if (utc != 0) {
             bootstrapWakeCount=0;
@@ -591,7 +615,10 @@ extern "C" void app_main()
                 makeDaily(utc, battery);
                 day = utc / 86400LL;
 
-                if (rfAllowed && brusselsHourReached(utc, cfg::WIFI_SEND_LOCAL_HOUR)
+                // Wi-Fi seulement si la balise de la borne vient d'etre entendue :
+                // inutile d'allumer le Wi-Fi (~8 s) en foret, loin de la borne.
+                if (rfAllowed && stationSeenThisCycle
+                    && brusselsHourReached(utc, cfg::WIFI_SEND_LOCAL_HOUR)
                     && app.lastWifiDay < day) {
                     const int64_t previousDay = app.lastWifiDay;
                     app.lastWifiDay = day;
@@ -604,18 +631,10 @@ extern "C" void app_main()
             }
         }
 
-        const bool bleAllowed=!battery.valid||battery.volts>cfg::BATTERY_STOP_V;
-        if (bleAllowed) {
-            trace("Cycle BLE: annonce 2-3 s, scan 300-500 ms");
-            bleReady=bleRunCycle(id);
-            if (!bleReady) trace("Cycle BLE indisponible");
-            stationSeenThisCycle=stationRecentlySeen();
-        }
-
         if (rfAllowed && health.s.pending && stationSeenThisCycle
             && alertRetryCycles==0) {
             transmit();
-            alertRetryCycles=10; // Environ 5 min entre tentatives, malgré les réveils BLE rapprochés.
+            alertRetryCycles=1; // Nouvelle tentative au prochain creneau BLE ou la borne est vue.
         }
 
         mono = esp_timer_get_time();
@@ -628,13 +647,30 @@ extern "C" void app_main()
             nextStatus = mono + 30000000LL;
         }
 
-        // Les réveils BLE sont rapprochés; les rafales restent espacées de 4 min.
+        // Un seul reveil par periode de rafale. Avec UTC : viser la prochaine
+        // frontiere + WAKE_OFFSET_S (avance de BLE_EARLY_S si c'est un creneau BLE).
+        // Sans UTC : periode relative, sans synchronisation entre tags.
         app.health=health.s;
-        const uint32_t sleepSeconds=bleNextPauseSeconds();
-        previousSleepSeconds=sleepSeconds;
-        const int64_t awakeUs=esp_timer_get_time()-(burstCompletedMono?burstCompletedMono:0);
-        previousAwakeSeconds=static_cast<uint32_t>(awakeUs>0?awakeUs/1000000LL:0);
-        trace("Deep sleep sans BLE pendant %u s",static_cast<unsigned>(sleepSeconds));
-        deepSleepFor(static_cast<uint64_t>(sleepSeconds)*1000000ULL);
+        uint64_t sleepMs=0;
+        const int64_t endMs=utcNowMs();
+        const int64_t periodMs=int64_t(cfg::BURST_PERIOD_S)*1000LL;
+        if (endMs != 0) {
+            int64_t boundaryMs=(endMs/periodMs+1)*periodMs;
+            int64_t targetMs=0;
+            for (;;) {
+                targetMs=boundaryMs+int64_t(cfg::WAKE_OFFSET_S)*1000LL;
+                if ((boundaryMs/1000LL)%cfg::BLE_SLOT_PERIOD_S==0) {
+                    targetMs-=int64_t(cfg::BLE_EARLY_S)*1000LL;
+                }
+                if (targetMs-endMs >= 1000) break;
+                boundaryMs+=periodMs;
+            }
+            sleepMs=static_cast<uint64_t>(targetMs-endMs);
+        } else {
+            const int64_t awakeMs=esp_timer_get_time()/1000LL;
+            sleepMs=static_cast<uint64_t>(awakeMs+1000<periodMs?periodMs-awakeMs:1000);
+        }
+        trace("Deep sleep pendant %llu ms",static_cast<unsigned long long>(sleepMs));
+        deepSleepFor(sleepMs*1000ULL);
     }
 }
