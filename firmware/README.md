@@ -1,0 +1,145 @@
+# BoarTag — firmware autonome à cycles BLE
+
+## Nature de cette livraison
+Firmware ESP-IDF BoarTag révisé pour l'acquisition par rafales et le relais de
+rapports quotidiens entre tags. Le code conserve l'organisation du projet.
+Cette révision n'a pas été compilée avec ESP-IDF ni exécutée sur la carte dans
+cette session; elle ne constitue pas encore un binaire validé à flasher.
+
+Le seul code tiers hors ESP-IDF est le pilote Bosch BMI270 v2.113.0 : il est
+récupéré automatiquement par CMake depuis le dépôt officiel au premier build.
+Git et Internet sont donc nécessaires à la première configuration. Ce pilote et
+sa licence BSD-3-Clause se trouvent dans son dépôt; ils ne sont pas embarqués dans
+l'archive. Ce n'est pas une distribution hors ligne de la toolchain ou d'ESP-IDF.
+
+## Compilation et paramètres de borne
+Cible ESP32-PICO-D4 / ESP32, interfaces d'ESP-IDF récentes (projet initial : 6.1.0).
+Installer et activer ESP-IDF, puis dans le dossier du projet :
+
+    idf.py set-target esp32
+    idf.py menuconfig
+    idf.py build
+
+Dans « BoarTag - station Wi-Fi », régler le SSID, le mot de passe et l'URL de base
+sans slash final. Les paramètres locaux sont enregistrés dans `sdkconfig`, ignoré
+par Git; ne pas publier ce fichier, car il peut contenir les identifiants Wi-Fi.
+Après compilation réussie et vérification du matériel :
+
+    idf.py -p PORT flash monitor
+
+L'ancien format NVS n'est pas importé : nouvelle clé boartag_v1. Ne pas effacer
+l'ancienne mémoire sans sauvegarde. Le firmware n'efface jamais automatiquement
+une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
+
+## Fonctionnement
+- Le tag entre en deep sleep sans annonce ni scan pendant 30 s entre les cycles BLE.
+  Le rail du capteur reste coupé lors des réveils qui ne font pas une rafale.
+- Accéléromètre : 12,5 Hz, ±4 g, 125 échantillons (10 s) toutes les 240 s.
+  Le BMI270 reste arrêté entre les rafales.
+- À chaque cycle BLE : attente initiale aléatoire de 0 à 5 s, annonce connectable
+  pendant 2 à 3 s avec un intervalle de 200 à 300 ms, puis scan passif de 300 à
+  500 ms avec fenêtres de scan de 100 ms. Les durées sont réglables dans menuconfig.
+- Après la phase radio, le BLE est arrêté et le tag dort 30 s. Le cycle recommence
+  toute la journée. Une connexion GATT engagée peut se poursuivre jusqu'à 20 s pour
+  terminer un échange de rapports.
+- Le tag à ID inférieur initie la connexion; les deux tags échangent leurs rapports
+  quotidiens en attente par GATT.
+- Un rapport est acquitté chez l'émetteur seulement après l'enregistrement durable
+  dans la file de relais du récepteur. Les tags gardent ainsi le rapport si la file
+  du voisin est pleine ou si la liaison s'interrompt.
+- Le transfert BLE ne porte que sur les rapports journaliers déjà créés; les 125
+  échantillons XYZ ne sont pas sauvegardés par cette application.
+- Format d'annonce fabricant 0xFFFF/BT/ID24; la borne utilise 0xFFFF/BS/ID24.
+  0xFFFF est réservé aux essais; choisir un identifiant fabricant adapté avant
+  commercialisation. La radio ne garantit pas la réception de chaque annonce.
+- VeDBA : retrait de la gravité par moyenne glissante sur 25 points (2 s), puis
+  moyenne des normes dynamiques; les 24 premiers points de chaque rafale sont exclus.
+- Aucune valeur nulle fabriquée lors d'une rafale manquée ou invalide.
+- GPS L70 : UART GPIO9/10, détection de débit, échéance globale de 100 s,
+  alimentation coupée ensuite. Une tentative quotidienne après 00:30 UTC.
+- En absence d'heure : une tentative GPS au démarrage puis au plus une par heure,
+  avec essai de synchronisation de la borne en repli. Pas de décision santé sans UTC.
+- Lecture RV-8803 au démarrage avec contrôle du drapeau de perte de validité V2F.
+  Synchronisation système/RTC après GPS; accès système UTC ensuite.
+- Rapport de la journée précédente après 00:30 UTC; position GPS datée séparément.
+- GPS/Wi-Fi bloquants dans la tâche principale mais bornés; NimBLE reste une tâche
+  séparée. Un contrôle peut être retardé par une opération en cours (~100 s GPS).
+- Les résumés utilisent NVS interne; la NAND externe n'est pas exploitée.
+
+## Référence et alerte sanitaire
+48 h exclues à partir de la première UTC fiable, puis 7 journées UTC complètes
+VALIDES pour constituer une référence fixe. Le délai réel peut dépasser 9 jours.
+Chaque jour/fenêtre doit contenir >=288/360 rafales et >=12 rafales par heure.
+Les moyennes horaires ont un poids égal. Contrôle à chaque clôture d'heure sur
+les 24 dernières heures complètes. VeDBA_24h <=0,80*référence déclenche LOW_ACTIVITY.
+Pas d'attente supplémentaire. La comparaison ODBA/VeDBA justifie une approche
+relative, pas un diagnostic viral ni un seuil universel en g.
+Réarmement après une fenêtre valide >0,90*référence : hystérésis logicielle proposée.
+La référence ne s'adapte pas à une baisse prolongée. La période de référence doit
+correspondre à un animal présumé sain; le firmware ne peut pas le certifier.
+Une seule alerte non acquittée est conservée; les épisodes ultérieurs ne remplacent
+pas cet événement tant qu'il attend sa transmission.
+
+## Persistance et transmission
+État et référence conservés en RTC RAM entre les cycles de deep sleep et sauvegardés
+en NVS chaque heure et avant alerte, version + CRC32. Un redémarrage complet restaure
+le dernier point de contrôle valide. File locale de 180 rapports et file relais de
+180 rapports, sans écrasement d'un rapport non acquitté.
+Les contacts BLE sont conservés en RTC RAM entre les cycles; un redémarrage complet
+peut les faire perdre.
+L'alerte est envoyée avant les rapports. Une réponse 2xx vaut acquittement; le
+serveur doit stocker durablement avant de répondre et dédupliquer par eventId.
+Les alertes attendent le Wi-Fi ou le prochain cycle BLE; le relais peut transmettre
+les rapports en attente vers un autre tag. Une session Wi-Fi quotidienne; les échecs
+sont repris au cycle quotidien suivant. Wi-Fi coupé en fin de session. Budget vérifié entre requêtes : une requête
+en cours peut dépasser le budget restant de son propre timeout de 3 secondes.
+HTTP local non chiffré comme dans le projet initial : ne pas utiliser sur un réseau
+non fiable sans ajouter authentification et TLS. Le CRC32 n'est pas une signature.
+
+## Batterie — ANSMANN 1300-0015
+Li-ion rechargeable 16340/RCR123, 3,6 V nominal, 850 mAh typique, 800 mAh minimum,
+protection intégrée. Aucun chargeur n'est piloté par ce firmware.
+Brochage et LDO repris du dossier; ne pas raccorder l'accumulateur directement
+sur le rail 3,3 V ni charger sur le terrain sans vérifier le circuit SPV1050 présent.
+Seuils logiciels provisoires, prudents pour un rail LDO 3,3 V :
+- désactivation GPS/Wi-Fi sous 3,50 V;
+- réactivation au-dessus de 3,65 V (démarrage autorisé à partir de 3,50 V);
+- sauvegarde puis sommeil de sécurité à 3,30 V et moins.
+Ce ne sont PAS les seuils fabricant de décharge profonde de l'accumulateur.
+BLE, GPS et Wi-Fi sont arrêtés avant le deep sleep. Mesure batterie à chaque réveil,
+ADC1 GPIO35, pont 4,7 M / 10 M, facteur 1,47. La veille profonde conserve la
+configuration RTC requise pour le prochain cycle.
+Calibration eFuse requise pour autoriser GPS/Wi-Fi; pas de Vref inventée si absente.
+Si la mesure est indisponible : avertissement, pas de pourcentage fictif; BLE et
+acquisition continuent, GPS/Wi-Fi restent inhibés jusqu'à une mesure valide.
+Au-delà de 2450 mV sur l'ADC, qualité hors plage de meilleure précision; la mesure
+batterie est approximative et ne doit pas être interprétée comme un SOC fiable.
+La mesure doit être confrontée au multimètre avant de se fier aux coupures.
+Les mesures estimées dans MESURES.xlsx donnent 0,0587 mAh pour une rafale de 10,56 s.
+À 360 rafales/jour, l'accéléromètre seul représente environ 21,1 mAh/jour et au plus
+38 à 40 jours avec 800 à 850 mAh. Le cycle BLE répété toute la journée, le GPS, le
+Wi-Fi, la veille, l'auto-décharge et les pertes du régulateur réduisent encore ce chiffre.
+Le profil demandé ne peut donc pas atteindre six mois avec cette batterie selon ces
+mesures. Pour 180 jours, la consommation totale moyenne devrait rester sous 0,185 mA
+(batterie minimale) et la rafale coûter au plus 0,0123 mAh si elle seule consommait
+toute l'énergie disponible; GPS, radio et veille réduisent encore ce budget.
+Confirmer les courants avec un analyseur adapté avant d'utiliser l'estimation pour le terrain.
+
+## Périmètre explicite
+Implémentés : acquisition, VeDBA, référence, alerte relative, cycles BLE/GATT
+de relais pour les rapports quotidiens, contacts, GPS, RTC, mesure batterie, files
+NVS et transfert HTTP.
+NON implémentés : enregistrement durable des XYZ bruts, chiffrement/authentification
+BLE/HTTP, firmware serveur et export Movebank, estimation fiable du SOC, OTA.
+Tous les tags relais doivent utiliser ce même format de firmware. Le dispositif ne
+diagnostique ni PPA ni mortalité.
+
+## Sources
+- Dossier WildFi_BoarTag : brochage, interfaces et stratégie FIFO, GPIO et GPS.
+- Bosch : https://github.com/boschsensortec/BMI270_SensorAPI (v2.113.0).
+- Morelle et al. 2023 : DOI 10.1098/rspb.2023.1396.
+- Qasem et al. 2012 : DOI 10.1371/journal.pone.0031187.
+- Micro Crystal RV-8803-C7 Application Manual : 0x10 lecture seule, 0x11..0x17 horloge.
+- ANSMANN : fiche 1300-0015, Li-ion type 850, minimum 800 mAh.
+Les paramètres 20%/24h, 7j/48h, hystérésis et seuils électriques sont des choix
+logiciels explicités, pas des résultats de validation clinique ou matérielle.

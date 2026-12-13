@@ -1,0 +1,31 @@
+# Compilation ESP-IDF
+build/
+build_*/
+managed_components/
+
+# Configuration locale : peut contenir le mot de passe Wi-Fi
+sdkconfig
+sdkconfig.old
+sdkconfig.bak
+
+# Secrets
+config_secret.h
+powerbench_secrets.h
+.env
+.env.*
+!.env.example
+
+# Donnees et journaux locaux
+boartag_data/
+received_powerbench/
+*.log
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Fichiers temporaires
+*.tmp
+*.bak
