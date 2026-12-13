@@ -21,11 +21,12 @@ BatteryReading readBattery();
 bool rtcLoad();
 bool setUtc(int64_t utc);
 int64_t utcNow();
+int64_t utcNowMs(); // 0 si l'heure est inconnue.
+void lightSleepMs(uint32_t ms);
 Fix acquireGps();
 [[noreturn]] void deepSleepFor(uint64_t sleepUs);
 void emergencySleep();
 bool bleRunCycle(uint32_t id);
-uint32_t bleNextPauseSeconds();
 bool stationRecentlySeen();
 void contactsSnapshot(uint32_t day,ContactList &out);
 void contactsPurge(uint32_t beforeDay);

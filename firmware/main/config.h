@@ -18,11 +18,12 @@ namespace cfg {
     // Retrait de la composante statique sur deux secondes.
     constexpr int STATIC_WINDOW = 25;
 
-    // Une acquisition toutes les quatre minutes (configuration utilisateur).
-    constexpr uint32_t BURST_PERIOD_S = 240;
+    // Une acquisition toutes les BURST_PERIOD_S secondes, alignee sur l'UTC
+    // (menuconfig). Ancienne valeur : 240 s. Profil 6 mois : 600 s.
+    constexpr uint32_t BURST_PERIOD_S = CONFIG_BOARTAG_BURST_PERIOD_S;
 
-    // Attente de remplissage FIFO : 10 s + marge de 540 ms.
-    // Seuls SAMPLE_COUNT echantillons sont traites.
+    // Attente de remplissage FIFO : 10 s + marge de 540 ms, en LIGHT SLEEP
+    // (le BMI270 remplit sa FIFO seul). Seuls SAMPLE_COUNT echantillons sont traites.
     constexpr uint32_t BURST_WAIT_MS = 10540;
 
     // Nombre de rafales attendu avec cette configuration.
@@ -52,20 +53,25 @@ namespace cfg {
     STATIC_WINDOW < SAMPLE_COUNT,
     "La fenetre statique doit etre plus courte que la rafale"
  );
-    constexpr uint32_t GPS_TIMEOUT_MS=100000;
+    // Ancienne valeur : 100 s. Profil 6 mois : 60 s (menuconfig).
+    constexpr uint32_t GPS_TIMEOUT_MS=CONFIG_BOARTAG_GPS_TIMEOUT_S*1000U;
     constexpr uint32_t NETWORK_BUDGET_MS=20000;
     constexpr int WIFI_SEND_LOCAL_HOUR=9; // Envoi quotidien a partir de 09:00, heure de Bruxelles.
-    // Cycle BLE réglable dans menuconfig. Les intervalles d'annonce sont en ms.
+    // Créneaux BLE synchronisés sur l'UTC (menuconfig). Tous les tags ouvrent
+    // le même créneau : annonce ET scan simultanés pendant BLE_WINDOW_MS.
+    // Ancien comportement : annonce 2-3 s + scan 0,3-0,5 s toutes les ~36 s.
     constexpr uint32_t BLE_START_JITTER_MAX_MS=CONFIG_BOARTAG_BLE_START_JITTER_MAX_MS;
-    constexpr uint32_t BLE_ADV_DURATION_MIN_MS=CONFIG_BOARTAG_BLE_ADV_DURATION_MIN_MS;
-    constexpr uint32_t BLE_ADV_DURATION_MAX_MS=CONFIG_BOARTAG_BLE_ADV_DURATION_MAX_MS;
+    constexpr uint32_t BLE_SLOT_PERIOD_S=CONFIG_BOARTAG_BLE_SLOT_PERIOD_S;
+    constexpr uint32_t BLE_WINDOW_MS=CONFIG_BOARTAG_BLE_WINDOW_MS;
     constexpr uint32_t BLE_ADV_INTERVAL_MIN_MS=CONFIG_BOARTAG_BLE_ADV_INTERVAL_MIN_MS;
     constexpr uint32_t BLE_ADV_INTERVAL_MAX_MS=CONFIG_BOARTAG_BLE_ADV_INTERVAL_MAX_MS;
-    constexpr uint32_t BLE_SCAN_DURATION_MIN_MS=CONFIG_BOARTAG_BLE_SCAN_DURATION_MIN_MS;
-    constexpr uint32_t BLE_SCAN_DURATION_MAX_MS=CONFIG_BOARTAG_BLE_SCAN_DURATION_MAX_MS;
     constexpr uint32_t BLE_SCAN_INTERVAL_UNITS=160; // 100 ms.
     constexpr uint32_t BLE_SCAN_WINDOW_UNITS=160;    // Fenêtres de 100 ms.
-    constexpr uint32_t BLE_PAUSE_S=CONFIG_BOARTAG_BLE_PAUSE_S;
+    // Réveil visé : frontière UTC + WAKE_OFFSET_S. Les réveils de créneau BLE
+    // sont avancés de BLE_EARLY_S pour absorber la dérive de l'horloge de veille,
+    // puis le tag attend en light sleep le début exact du créneau.
+    constexpr uint32_t WAKE_OFFSET_S=5;
+    constexpr uint32_t BLE_EARLY_S=(BURST_PERIOD_S/40U)>5U?(BURST_PERIOD_S/40U):5U;
     constexpr uint32_t BLE_TRANSFER_TIMEOUT_MS=CONFIG_BOARTAG_BLE_TRANSFER_TIMEOUT_MS;
     // ANSMANN 1300-0015 : Li-ion 16340, 3,6 V / 850 mAh, min. fabricant 800 mAh.
     constexpr float BATTERY_NOMINAL_V=3.6f;
@@ -78,10 +84,12 @@ namespace cfg {
     constexpr unsigned DAILY_QUEUE=180,RELAY_QUEUE=180,MAX_CONTACTS=32;
     constexpr int64_t MIN_UTC=1700000000LL,MAX_UTC=4102444800LL;
     static_assert(SAMPLE_HZ>=10.0f,"Minimum cahier des charges : 10 Hz");
-    static_assert(BLE_ADV_DURATION_MIN_MS<=BLE_ADV_DURATION_MAX_MS,
-        "La duree minimale d'annonce doit etre <= a la duree maximale");
     static_assert(BLE_ADV_INTERVAL_MIN_MS<=BLE_ADV_INTERVAL_MAX_MS,
         "L'intervalle minimal d'annonce doit etre <= a l'intervalle maximal");
-    static_assert(BLE_SCAN_DURATION_MIN_MS<=BLE_SCAN_DURATION_MAX_MS,
-        "La duree minimale de scan doit etre <= a la duree maximale");
+    static_assert(BLE_SLOT_PERIOD_S%BURST_PERIOD_S==0,
+        "Le creneau BLE doit tomber sur un reveil de rafale");
+    static_assert(86400U%BLE_SLOT_PERIOD_S==0,
+        "La periode BLE doit diviser exactement une journee");
+    static_assert(WAKE_OFFSET_S+BLE_EARLY_S<BURST_PERIOD_S/2U,
+        "Decalages de reveil incompatibles avec la periode de rafale");
 }

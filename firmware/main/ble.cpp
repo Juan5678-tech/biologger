@@ -447,19 +447,28 @@ bool bleRunCycle(uint32_t id){
         return false;
     }
 
-    if(startAdvertising()){
-        const uint32_t advMs=randomInclusive(cfg::BLE_ADV_DURATION_MIN_MS,
-                                             cfg::BLE_ADV_DURATION_MAX_MS);
-        vTaskDelay(pdMS_TO_TICKS(advMs));
+    // Creneau synchronise : tous les tags se reveillent au meme instant UTC.
+    // Annonce et scan passif SIMULTANES pendant BLE_WINDOW_MS, sinon deux tags
+    // qui annoncent puis scannent en meme temps ne se verraient jamais.
+    const bool advertising=startAdvertising();
+    const bool scanning=!linkBusy.load()&&startScanning();
+    if(advertising&&!scanning&&!linkBusy.load()){
+        // Repli si le controleur refuse le mode simultane : ordre tire au sort,
+        // une moitie du creneau pour chaque role (detection ~1 fois sur 2).
+        ble_gap_adv_stop();
+        const bool advFirst=(esp_random()&1U)!=0;
+        for(int phase=0;phase<2;++phase){
+            const bool adv=(phase==0)==advFirst;
+            const bool started=adv?startAdvertising():(!linkBusy.load()&&startScanning());
+            if(started)vTaskDelay(pdMS_TO_TICKS(cfg::BLE_WINDOW_MS/2));
+            if(ble_gap_adv_active())ble_gap_adv_stop();
+            if(ble_gap_disc_active())ble_gap_disc_cancel();
+        }
+    }else{
+        vTaskDelay(pdMS_TO_TICKS(cfg::BLE_WINDOW_MS));
     }
     if(ble_gap_adv_active())ble_gap_adv_stop();
-
-    if(!linkBusy.load()&&startScanning()){
-        const uint32_t scanMs=randomInclusive(cfg::BLE_SCAN_DURATION_MIN_MS,
-                                              cfg::BLE_SCAN_DURATION_MAX_MS);
-        vTaskDelay(pdMS_TO_TICKS(scanMs));
-        if(ble_gap_disc_active())ble_gap_disc_cancel();
-    }
+    if(ble_gap_disc_active())ble_gap_disc_cancel();
 
     const int64_t deadline=esp_timer_get_time()
         +static_cast<int64_t>(cfg::BLE_TRANSFER_TIMEOUT_MS)*1000LL;
@@ -468,10 +477,6 @@ bool bleRunCycle(uint32_t id){
     }
     bleStop();
     return true;
-}
-
-uint32_t bleNextPauseSeconds(){
-    return cfg::BLE_PAUSE_S;
 }
 
 void bleStop(){

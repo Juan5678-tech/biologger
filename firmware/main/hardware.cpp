@@ -50,13 +50,15 @@ static bool attach(uint8_t address,i2c_master_dev_handle_t &d){
 }
 void hardwareInit(){
     gpio_deep_sleep_hold_dis();
+    // Fixer le niveau AVANT de relacher le maintien : GPS_BACKUP ne doit pas
+    // passer a 0, meme brievement, sinon le L70 peut perdre ses ephemerides
+    // (demarrage a froid plus long, donc plus couteux). A verifier a l'oscilloscope.
     for(gpio_num_t pin:{cfg::SENSOR_POWER,cfg::MEMORY_POWER,cfg::GPS_ENABLE,
         cfg::GPS_BACKUP,cfg::LED_RED,cfg::LED_GREEN}){
-        gpio_hold_dis(pin);
+        gpio_set_level(pin,pin==cfg::GPS_BACKUP?1:0);
         gpio_set_direction(pin,GPIO_MODE_OUTPUT);
-        gpio_set_level(pin,0);
+        gpio_hold_dis(pin);
     }
-    gpio_set_level(cfg::GPS_BACKUP,1);
     i2c_master_bus_config_t c{};
     c.i2c_port=I2C_NUM_0;
     c.sda_io_num=cfg::SDA;
@@ -174,8 +176,10 @@ bool readBurst(float &meanVedba){
         gpio_set_level(cfg::SENSOR_POWER,0);
         return false;
     }
-    waitMs(cfg::BURST_WAIT_MS);
-    // FIFO autonome; NimBLE tourne pendant ce temps.
+    // FIFO autonome : le CPU dort en light sleep pendant le remplissage
+    // (auparavant : attente active ~10,5 s, CPU eveille). BLE et Wi-Fi sont
+    // arretes a ce stade du cycle.
+    lightSleepMs(cfg::BURST_WAIT_MS);
     uint8_t length[2]{},raw[cfg::SAMPLE_COUNT*6];
     ok=rd(imu,BMI2_FIFO_LENGTH_0_ADDR,length,2);
     int bytes=((length[1]&0x3f)<<8)|length[0];
@@ -222,6 +226,24 @@ static bool goodBcd(uint8_t x){return (x&15)<10&&(x>>4)<10;
 int64_t utcNow(){time_t t=time(nullptr);
     return t>=cfg::MIN_UTC&&t<cfg::MAX_UTC?t:0;
 }
+int64_t utcNowMs(){
+    timeval tv{};
+    if(gettimeofday(&tv,nullptr)!=0)return 0;
+    if(tv.tv_sec<cfg::MIN_UTC||tv.tv_sec>=cfg::MAX_UTC)return 0;
+    return int64_t(tv.tv_sec)*1000LL+tv.tv_usec/1000;
+}
+void lightSleepMs(uint32_t ms){
+    if(!ms)return;
+    // Maintenir les rails (capteur, memoire, GPS) a leur niveau pendant le sommeil.
+    const gpio_num_t held[]={cfg::SENSOR_POWER,cfg::MEMORY_POWER,cfg::GPS_ENABLE,cfg::GPS_BACKUP};
+    for(gpio_num_t p:held)gpio_hold_en(p);
+    esp_sleep_enable_timer_wakeup(uint64_t(ms)*1000ULL);
+    const esp_err_t e=esp_light_sleep_start();
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+    for(gpio_num_t p:held)gpio_hold_dis(p);
+    // Repli : si le light sleep est refuse, attendre normalement (CPU eveille).
+    if(e!=ESP_OK)waitMs(ms);
+}
 bool rtcLoad(){
     uint8_t flags=0,control=0,r[8]{};
     if(!rd(rtc,0x1e,&flags,1)||(flags&0x02)||
@@ -237,7 +259,10 @@ bool rtcLoad(){
     if(t.tm_sec>59||t.tm_min>59||t.tm_hour>23||t.tm_mday<1||t.tm_mday>31||t.tm_mon<0||t.tm_mon>11)return false;
     time_t e=mktime(&t);
     if(e<cfg::MIN_UTC||e>=cfg::MAX_UTC)return false;
-    timeval tv{e,0};
+    // Registre 0x10 du RV-8803 : centiemes de seconde. Utile pour aligner les
+    // creneaux BLE entre tags a mieux que la seconde.
+    const long centi=goodBcd(r[0])?dec(r[0]):0;
+    timeval tv{e,centi<100?centi*10000L:0L};
     return settimeofday(&tv,nullptr)==0;
 }
 bool setUtc(int64_t utc){
