@@ -1,0 +1,56 @@
+menu "BoarTag - station Wi-Fi"
+config BOARTAG_SSID
+    string "SSID de la borne"
+    default ""
+config BOARTAG_PASSWORD
+    string "Mot de passe WPA2 de la borne"
+    default ""
+config BOARTAG_SERVER
+    string "URL de base, sans slash final"
+    default "http://192.168.1.9:8000"
+
+config BOARTAG_BLE_START_JITTER_MAX_MS
+    int "Décalage initial aléatoire maximal (ms)"
+    range 0 10000
+    default 5000
+
+config BOARTAG_BLE_ADV_DURATION_MIN_MS
+    int "Durée minimale des annonces BLE (ms)"
+    range 1000 10000
+    default 2000
+
+config BOARTAG_BLE_ADV_DURATION_MAX_MS
+    int "Durée maximale des annonces BLE (ms)"
+    range 1000 10000
+    default 3000
+
+config BOARTAG_BLE_ADV_INTERVAL_MIN_MS
+    int "Intervalle minimal entre annonces BLE (ms)"
+    range 100 1000
+    default 200
+
+config BOARTAG_BLE_ADV_INTERVAL_MAX_MS
+    int "Intervalle maximal entre annonces BLE (ms)"
+    range 100 1000
+    default 300
+
+config BOARTAG_BLE_SCAN_DURATION_MIN_MS
+    int "Durée minimale du scan BLE (ms)"
+    range 100 5000
+    default 300
+
+config BOARTAG_BLE_SCAN_DURATION_MAX_MS
+    int "Durée maximale du scan BLE (ms)"
+    range 100 5000
+    default 500
+
+config BOARTAG_BLE_PAUSE_S
+    int "Pause sans annonce ni scan entre deux cycles BLE (s)"
+    range 5 600
+    default 30
+
+config BOARTAG_BLE_TRANSFER_TIMEOUT_MS
+    int "Délai maximal d'une connexion et d'un transfert BLE (ms)"
+    range 5000 60000
+    default 20000
+endmenu
