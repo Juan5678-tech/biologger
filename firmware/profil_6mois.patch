@@ -1,0 +1,802 @@
+diff --git a/firmware/BUDGET_6_MOIS.md b/firmware/BUDGET_6_MOIS.md
+new file mode 100644
+index 0000000..5fc9cbc
+--- /dev/null
++++ b/firmware/BUDGET_6_MOIS.md
+@@ -0,0 +1,74 @@
++# Profil « 6 mois » du firmware terrain — budget énergie
++
++Calcul reproductible : `python tools/budget_firmware.py`.
++
++## 1. Cible
++ANSMANN 1300-0015, 850 mAh, 183 jours :
++- limite : 850 / 182,6 = **4,65 mAh/jour (194 µA)** ;
++- avec 20 % de réserve : 680 / 182,6 = **3,72 mAh/jour (155 µA)**.
++
++## 2. Ce que montre le budget actuel
++Courants **mesurés** (feuille « Mesures » de `Budget_energie_Boartag.xlsx`, moyenne de 3 lectures) :
++CPU éveillé 28,7 mA ; Acc + VeDBA 32,7 mA ; GPS 52,0 mA ; scan BLE 104,3 mA ;
++annonce BLE 80,7 mA ; écriture NVS 59,7 mA ; Wi-Fi 26–30 mA ; veille profonde 0 (sous la résolution).
++
++Avec les durées tirées du code d'origine, le firmware consomme environ **254 mAh/jour**
++(≈ 10,6 mA en moyenne), soit **3 jours** d'autonomie. Les postes :
++
++| Poste (code d'origine) | Temps éveillé / jour | Charge estimée |
++|---|---|---|
++| Cycle BLE toutes les ~36 s (≈ 2 260 fois/j) : attente aléatoire 0–5 s CPU éveillé, LED 300 ms, init NimBLE, annonce 2–3 s, scan 0,3–0,5 s | ≈ 4 h | ≈ 218 mAh/j (86 %) |
++| Rafale VeDBA toutes les 240 s : CPU éveillé pendant les 10,5 s de remplissage FIFO | ≈ 1 h | ≈ 34 mAh/j (14 %) |
++| GPS 1×/j (jusqu'à 100 s) | ≤ 100 s | ≤ 1,4 mAh/j |
++| Wi-Fi 1×/j, même sans borne | ≈ 8 s | ≈ 0,06 mAh/j |
++
++Conclusion : le dépassement vient du **temps passé CPU éveillé**, pas d'un composant en
++particulier. Avec ~29 mA dès que l'ESP32 est éveillé, le budget de 3,72 mAh/j ne laisse
++qu'environ **7–8 minutes d'éveil par jour** au total.
++
++## 3. Modifications appliquées (profil par défaut)
++| # | Modification | Fichier | Effet sur les objectifs scientifiques |
++|---|---|---|---|
++| 1 | Rafale : light sleep pendant le remplissage FIFO (au lieu d'une attente CPU éveillé) | `hardware.cpp` | Aucun : mêmes 125 échantillons à 12,5 Hz, ±4 g, même VeDBA |
++| 2 | Plus de clignotement LED de 300 ms à chaque réveil (seulement au démarrage) | `main.cpp` | Aucun |
++| 3 | Rafale toutes les **600 s** au lieu de 240 s (réglable `BOARTAG_BURST_PERIOD_S`) | `config.h`, Kconfig | VeDBA échantillonnée 6×/h au lieu de 15×/h. Critères 75 %/h et 80 %/24 h conservés en proportion (≥ 5/6 par heure, ≥ 116/144 par jour au lieu de 12/15 et 288/360). La référence santé repart à zéro (version d'état 3). |
++| 4 | BLE : **un créneau synchronisé sur l'UTC par heure**, annonce + scan simultanés pendant 2 s (réglable `BOARTAG_BLE_SLOT_PERIOD_S`, `BOARTAG_BLE_WINDOW_MS`) au lieu d'un cycle non synchronisé toutes les ~36 s | `ble.cpp`, `main.cpp` | **Proximité intertags : instantané horaire de 2 s** au lieu d'un échantillonnage quasi continu. Un contact plus court qu'une heure peut être manqué. |
++| 5 | Réveils alignés sur l'UTC (frontière + 5 s), réveil de créneau BLE avancé puis attente en light sleep ; lecture des centièmes de seconde du RV-8803 | `main.cpp`, `hardware.cpp` | Nécessaire au point 4 |
++| 6 | Wi-Fi quotidien seulement si la balise de la borne vient d'être entendue | `main.cpp` | Aucun en pratique (sans borne, l'envoi échoue de toute façon). Le rapport part au premier créneau horaire où la borne est vue après 9 h. |
++| 7 | Délai GPS 100 s → **60 s** (`BOARTAG_GPS_TIMEOUT_S`) | `config.h` | Un peu moins de fixes dans les conditions difficiles (couvert dense, animal couché) |
++| 8 | `GPS_BACKUP` n'est plus forcé à 0 au démarrage (risque de perte des éphémérides) | `hardware.cpp` | Fix plus rapide attendu (démarrage à chaud), à vérifier |
++| 9 | Sans UTC : tentative GPS de démarrage une fois par heure (ancienne logique : tous les 100 réveils) | `main.cpp` | Aucun |
++
++## 4. Estimation après modification
++Les durées de démarrage, le courant de light sleep et le courant de veille profonde ne sont
++**pas mesurés** : le tableau en donne la sensibilité.
++
++| Veille profonde (hyp.) | GPS 30 s/j | GPS 60 s/j (pire cas) |
++|---|---|---|
++| 10 µA | 3,01 mAh/j → 226 j | 3,45 mAh/j → 197 j |
++| 30 µA | 3,48 mAh/j → 195 j | 3,92 mAh/j → 174 j |
++| 50 µA | 3,95 mAh/j → 172 j | 4,39 mAh/j → 155 j |
++
++(jours calculés sur 80 % de 850 mAh). La cible de 3,72 mAh/j est tenue si la veille
++réelle de la carte reste sous ~30 µA. **Six mois ne sont pas démontrés** : il faut
++d'abord mesurer la veille profonde avec un instrument de résolution µA.
++
++Variantes (même script) : garder la rafale à 240 s donne 4,2–5,5 mAh/j (123–162 j) ;
++un créneau BLE toutes les 30 min donne 4,6–5,9 mAh/j (115–149 j).
++
++## 5. Incohérences relevées (non corrigées)
++- `Hypothèses!B5` = 2 000 mAh dans le tableur, alors que la pile est de 850 mAh. Le seuil
++  3,72 mAh/j (`B9`) correspond bien à 850 mAh × 80 %, mais les colonnes « Autonomie »
++  et « Tient la durée ? » sont calculées avec 2 000 mAh.
++- Les lectures ont des pas de ~2–4 mA et la veille profonde vaut 0 : l'instrument n'a pas
++  la résolution pour la veille. Ce sont des lectures ponctuelles, pas des charges intégrées
++  par phase (méthode PowerBench / `analyse_trace.py`).
++- Le scénario A du tableur (Acc 10 s/15 min, scan 20 s/h…) ne correspond pas au firmware
++  d'origine (10 s/4 min, cycle BLE toutes les ~36 s).
++- Le contexte du projet décrit un BLE « scan passif à 100 ms, annonce entre 1 et 1,1 s »,
++  alors que le code fait annonce 2–3 s (intervalle 200–300 ms) puis scan 0,3–0,5 s.
++- PowerBench mesure l'IMU à 25 Hz ; le terrain est à 12,5 Hz. L'effet est probablement
++  faible (le coût vient du CPU éveillé), mais c'est une supposition.
++- `ble.cpp` lance `ble_gap_connect()` pendant un scan actif ; NimBLE refuse normalement une
++  connexion tant que la découverte est active (`BLE_HS_EBUSY`), donc le relais entre tags
++  n'aboutit probablement pas. À vérifier sur carte ; non modifié ici.
+diff --git a/firmware/README.md b/firmware/README.md
+index 8e1c26f..e5cb311 100644
+--- a/firmware/README.md
++++ b/firmware/README.md
+@@ -32,16 +32,18 @@ l'ancienne mémoire sans sauvegarde. Le firmware n'efface jamais automatiquement
+ une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
+ 
+ ## Fonctionnement
+-- Le tag entre en deep sleep sans annonce ni scan pendant 30 s entre les cycles BLE.
+-  Le rail du capteur reste coupé lors des réveils qui ne font pas une rafale.
+-- Accéléromètre : 12,5 Hz, ±4 g, 125 échantillons (10 s) toutes les 240 s.
+-  Le BMI270 reste arrêté entre les rafales.
+-- À chaque cycle BLE : attente initiale aléatoire de 0 à 5 s, annonce connectable
+-  pendant 2 à 3 s avec un intervalle de 200 à 300 ms, puis scan passif de 300 à
+-  500 ms avec fenêtres de scan de 100 ms. Les durées sont réglables dans menuconfig.
+-- Après la phase radio, le BLE est arrêté et le tag dort 30 s. Le cycle recommence
+-  toute la journée. Une connexion GATT engagée peut se poursuivre jusqu'à 20 s pour
+-  terminer un échange de rapports.
++- Profil « 6 mois » (voir BUDGET_6_MOIS.md) : un réveil par période de rafale,
++  aligné sur l'UTC quand l'heure est connue. Deep sleep entre deux réveils.
++- Accéléromètre : 12,5 Hz, ±4 g, 125 échantillons (10 s) toutes les 600 s par défaut
++  (`BOARTAG_BURST_PERIOD_S`, ancienne valeur 240 s). L'ESP32 est en light sleep
++  pendant le remplissage de la FIFO. Le BMI270 reste arrêté entre les rafales.
++- BLE : un créneau synchronisé sur l'UTC toutes les 3600 s par défaut
++  (`BOARTAG_BLE_SLOT_PERIOD_S`). Tous les tags annoncent (intervalle 200–300 ms) et
++  scannent en passif simultanément pendant 2 s (`BOARTAG_BLE_WINDOW_MS`). Si le
++  contrôleur refuse le mode simultané, repli : ordre annonce/scan tiré au sort.
++  Sans heure UTC, le créneau n'est pas synchronisé.
++- Une connexion GATT engagée peut se poursuivre jusqu'à 20 s pour terminer un échange
++  de rapports.
+ - Le tag à ID inférieur initie la connexion; les deux tags échangent leurs rapports
+   quotidiens en attente par GATT.
+ - Un rapport est acquitté chez l'émetteur seulement après l'enregistrement durable
+@@ -55,7 +57,7 @@ une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
+ - VeDBA : retrait de la gravité par moyenne glissante sur 25 points (2 s), puis
+   moyenne des normes dynamiques; les 24 premiers points de chaque rafale sont exclus.
+ - Aucune valeur nulle fabriquée lors d'une rafale manquée ou invalide.
+-- GPS L70 : UART GPIO9/10, détection de débit, échéance globale de 100 s,
++- GPS L70 : UART GPIO9/10, détection de débit, échéance globale de 60 s (ancienne : 100 s),
+   alimentation coupée ensuite. Une tentative quotidienne après 00:30 UTC.
+ - En absence d'heure : une tentative GPS au démarrage puis au plus une par heure,
+   avec essai de synchronisation de la borne en repli. Pas de décision santé sans UTC.
+@@ -69,7 +71,8 @@ une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
+ ## Référence et alerte sanitaire
+ 48 h exclues à partir de la première UTC fiable, puis 7 journées UTC complètes
+ VALIDES pour constituer une référence fixe. Le délai réel peut dépasser 9 jours.
+-Chaque jour/fenêtre doit contenir >=288/360 rafales et >=12 rafales par heure.
++Chaque jour/fenêtre doit contenir >=80 % des rafales et >=75 % par heure
++(soit 116/144 et 5/6 avec la période de 600 s ; 288/360 et 12/15 avec 240 s).
+ Les moyennes horaires ont un poids égal. Contrôle à chaque clôture d'heure sur
+ les 24 dernières heures complètes. VeDBA_24h <=0,80*référence déclenche LOW_ACTIVITY.
+ Pas d'attente supplémentaire. La comparaison ODBA/VeDBA justifie une approche
+@@ -91,7 +94,8 @@ L'alerte est envoyée avant les rapports. Une réponse 2xx vaut acquittement; le
+ serveur doit stocker durablement avant de répondre et dédupliquer par eventId.
+ Les alertes attendent le Wi-Fi ou le prochain cycle BLE; le relais peut transmettre
+ les rapports en attente vers un autre tag. Une session Wi-Fi quotidienne; les échecs
+-sont repris au cycle quotidien suivant. Wi-Fi coupé en fin de session. Budget vérifié entre requêtes : une requête
++sont repris au cycle quotidien suivant. Le Wi-Fi n'est allumé que si la balise de
++la borne a été entendue au créneau BLE. Wi-Fi coupé en fin de session. Budget vérifié entre requêtes : une requête
+ en cours peut dépasser le budget restant de son propre timeout de 3 secondes.
+ HTTP local non chiffré comme dans le projet initial : ne pas utiliser sur un réseau
+ non fiable sans ajouter authentification et TLS. Le CRC32 n'est pas une signature.
+diff --git a/firmware/main/Kconfig.projbuild b/firmware/main/Kconfig.projbuild
+index cc2e766..6817eed 100644
+--- a/firmware/main/Kconfig.projbuild
++++ b/firmware/main/Kconfig.projbuild
+@@ -9,21 +9,39 @@ config BOARTAG_SERVER
+     string "URL de base, sans slash final"
+     default "http://192.168.1.9:8000"
+ 
++config BOARTAG_BURST_PERIOD_S
++    int "Période des rafales accéléromètre (s), doit diviser 3600"
++    range 120 3600
++    default 600
++    help
++        Ancienne valeur : 240 (15 rafales/h). Profil 6 mois : 600 (6 rafales/h).
++        Les critères de qualité (75 % par heure, 80 % sur 24 h) suivent cette valeur.
++
++config BOARTAG_GPS_TIMEOUT_S
++    int "Délai maximal d'une tentative GPS (s)"
++    range 30 180
++    default 60
++    help
++        Ancienne valeur : 100 s. Une tentative quotidienne.
++
+ config BOARTAG_BLE_START_JITTER_MAX_MS
+-    int "Décalage initial aléatoire maximal (ms)"
++    int "Décalage initial aléatoire maximal (ms), 0 avec créneaux synchronisés"
+     range 0 10000
+-    default 5000
+-
+-config BOARTAG_BLE_ADV_DURATION_MIN_MS
+-    int "Durée minimale des annonces BLE (ms)"
+-    range 1000 10000
++    default 0
++
++config BOARTAG_BLE_SLOT_PERIOD_S
++    int "Période des créneaux BLE synchronisés sur l'UTC (s)"
++    range 600 86400
++    default 3600
++    help
++        Doit être un multiple de la période des rafales et diviser 86400.
++        Ancien comportement : un cycle BLE toutes les ~36 s.
++
++config BOARTAG_BLE_WINDOW_MS
++    int "Durée du créneau BLE : annonce et scan simultanés (ms)"
++    range 500 10000
+     default 2000
+ 
+-config BOARTAG_BLE_ADV_DURATION_MAX_MS
+-    int "Durée maximale des annonces BLE (ms)"
+-    range 1000 10000
+-    default 3000
+-
+ config BOARTAG_BLE_ADV_INTERVAL_MIN_MS
+     int "Intervalle minimal entre annonces BLE (ms)"
+     range 100 1000
+@@ -34,21 +52,6 @@ config BOARTAG_BLE_ADV_INTERVAL_MAX_MS
+     range 100 1000
+     default 300
+ 
+-config BOARTAG_BLE_SCAN_DURATION_MIN_MS
+-    int "Durée minimale du scan BLE (ms)"
+-    range 100 5000
+-    default 300
+-
+-config BOARTAG_BLE_SCAN_DURATION_MAX_MS
+-    int "Durée maximale du scan BLE (ms)"
+-    range 100 5000
+-    default 500
+-
+-config BOARTAG_BLE_PAUSE_S
+-    int "Pause sans annonce ni scan entre deux cycles BLE (s)"
+-    range 5 600
+-    default 30
+-
+ config BOARTAG_BLE_TRANSFER_TIMEOUT_MS
+     int "Délai maximal d'une connexion et d'un transfert BLE (ms)"
+     range 5000 60000
+diff --git a/firmware/main/ble.cpp b/firmware/main/ble.cpp
+index 130c7e2..49952ca 100644
+--- a/firmware/main/ble.cpp
++++ b/firmware/main/ble.cpp
+@@ -447,19 +447,28 @@ bool bleRunCycle(uint32_t id){
+         return false;
+     }
+ 
+-    if(startAdvertising()){
+-        const uint32_t advMs=randomInclusive(cfg::BLE_ADV_DURATION_MIN_MS,
+-                                             cfg::BLE_ADV_DURATION_MAX_MS);
+-        vTaskDelay(pdMS_TO_TICKS(advMs));
++    // Creneau synchronise : tous les tags se reveillent au meme instant UTC.
++    // Annonce et scan passif SIMULTANES pendant BLE_WINDOW_MS, sinon deux tags
++    // qui annoncent puis scannent en meme temps ne se verraient jamais.
++    const bool advertising=startAdvertising();
++    const bool scanning=!linkBusy.load()&&startScanning();
++    if(advertising&&!scanning&&!linkBusy.load()){
++        // Repli si le controleur refuse le mode simultane : ordre tire au sort,
++        // une moitie du creneau pour chaque role (detection ~1 fois sur 2).
++        ble_gap_adv_stop();
++        const bool advFirst=(esp_random()&1U)!=0;
++        for(int phase=0;phase<2;++phase){
++            const bool adv=(phase==0)==advFirst;
++            const bool started=adv?startAdvertising():(!linkBusy.load()&&startScanning());
++            if(started)vTaskDelay(pdMS_TO_TICKS(cfg::BLE_WINDOW_MS/2));
++            if(ble_gap_adv_active())ble_gap_adv_stop();
++            if(ble_gap_disc_active())ble_gap_disc_cancel();
++        }
++    }else{
++        vTaskDelay(pdMS_TO_TICKS(cfg::BLE_WINDOW_MS));
+     }
+     if(ble_gap_adv_active())ble_gap_adv_stop();
+-
+-    if(!linkBusy.load()&&startScanning()){
+-        const uint32_t scanMs=randomInclusive(cfg::BLE_SCAN_DURATION_MIN_MS,
+-                                              cfg::BLE_SCAN_DURATION_MAX_MS);
+-        vTaskDelay(pdMS_TO_TICKS(scanMs));
+-        if(ble_gap_disc_active())ble_gap_disc_cancel();
+-    }
++    if(ble_gap_disc_active())ble_gap_disc_cancel();
+ 
+     const int64_t deadline=esp_timer_get_time()
+         +static_cast<int64_t>(cfg::BLE_TRANSFER_TIMEOUT_MS)*1000LL;
+@@ -470,10 +479,6 @@ bool bleRunCycle(uint32_t id){
+     return true;
+ }
+ 
+-uint32_t bleNextPauseSeconds(){
+-    return cfg::BLE_PAUSE_S;
+-}
+-
+ void bleStop(){
+     if(!nimbleInitialized)return;
+     if(synced.load()){
+diff --git a/firmware/main/config.h b/firmware/main/config.h
+index b611a20..605ddc6 100644
+--- a/firmware/main/config.h
++++ b/firmware/main/config.h
+@@ -18,11 +18,12 @@ namespace cfg {
+     // Retrait de la composante statique sur deux secondes.
+     constexpr int STATIC_WINDOW = 25;
+ 
+-    // Une acquisition toutes les quatre minutes (configuration utilisateur).
+-    constexpr uint32_t BURST_PERIOD_S = 240;
++    // Une acquisition toutes les BURST_PERIOD_S secondes, alignee sur l'UTC
++    // (menuconfig). Ancienne valeur : 240 s. Profil 6 mois : 600 s.
++    constexpr uint32_t BURST_PERIOD_S = CONFIG_BOARTAG_BURST_PERIOD_S;
+ 
+-    // Attente de remplissage FIFO : 10 s + marge de 540 ms.
+-    // Seuls SAMPLE_COUNT echantillons sont traites.
++    // Attente de remplissage FIFO : 10 s + marge de 540 ms, en LIGHT SLEEP
++    // (le BMI270 remplit sa FIFO seul). Seuls SAMPLE_COUNT echantillons sont traites.
+     constexpr uint32_t BURST_WAIT_MS = 10540;
+ 
+     // Nombre de rafales attendu avec cette configuration.
+@@ -52,20 +53,25 @@ namespace cfg {
+     STATIC_WINDOW < SAMPLE_COUNT,
+     "La fenetre statique doit etre plus courte que la rafale"
+  );
+-    constexpr uint32_t GPS_TIMEOUT_MS=100000;
+-    constexpr uint32_t NETWORK_BUDGET_MS=20000;
++    // Ancienne valeur : 100 s. Profil 6 mois : 60 s (menuconfig).
++    constexpr uint32_t GPS_TIMEOUT_MS=CONFIG_BOARTAG_GPS_TIMEOUT_S*1000U;
++    constexpr uint32_t NETWORK_BUDGET_MS=20000;
+     constexpr int WIFI_SEND_LOCAL_HOUR=9; // Envoi quotidien a partir de 09:00, heure de Bruxelles.
+-    // Cycle BLE réglable dans menuconfig. Les intervalles d'annonce sont en ms.
++    // Créneaux BLE synchronisés sur l'UTC (menuconfig). Tous les tags ouvrent
++    // le même créneau : annonce ET scan simultanés pendant BLE_WINDOW_MS.
++    // Ancien comportement : annonce 2-3 s + scan 0,3-0,5 s toutes les ~36 s.
+     constexpr uint32_t BLE_START_JITTER_MAX_MS=CONFIG_BOARTAG_BLE_START_JITTER_MAX_MS;
+-    constexpr uint32_t BLE_ADV_DURATION_MIN_MS=CONFIG_BOARTAG_BLE_ADV_DURATION_MIN_MS;
+-    constexpr uint32_t BLE_ADV_DURATION_MAX_MS=CONFIG_BOARTAG_BLE_ADV_DURATION_MAX_MS;
++    constexpr uint32_t BLE_SLOT_PERIOD_S=CONFIG_BOARTAG_BLE_SLOT_PERIOD_S;
++    constexpr uint32_t BLE_WINDOW_MS=CONFIG_BOARTAG_BLE_WINDOW_MS;
+     constexpr uint32_t BLE_ADV_INTERVAL_MIN_MS=CONFIG_BOARTAG_BLE_ADV_INTERVAL_MIN_MS;
+     constexpr uint32_t BLE_ADV_INTERVAL_MAX_MS=CONFIG_BOARTAG_BLE_ADV_INTERVAL_MAX_MS;
+-    constexpr uint32_t BLE_SCAN_DURATION_MIN_MS=CONFIG_BOARTAG_BLE_SCAN_DURATION_MIN_MS;
+-    constexpr uint32_t BLE_SCAN_DURATION_MAX_MS=CONFIG_BOARTAG_BLE_SCAN_DURATION_MAX_MS;
+     constexpr uint32_t BLE_SCAN_INTERVAL_UNITS=160; // 100 ms.
+     constexpr uint32_t BLE_SCAN_WINDOW_UNITS=160;    // Fenêtres de 100 ms.
+-    constexpr uint32_t BLE_PAUSE_S=CONFIG_BOARTAG_BLE_PAUSE_S;
++    // Réveil visé : frontière UTC + WAKE_OFFSET_S. Les réveils de créneau BLE
++    // sont avancés de BLE_EARLY_S pour absorber la dérive de l'horloge de veille,
++    // puis le tag attend en light sleep le début exact du créneau.
++    constexpr uint32_t WAKE_OFFSET_S=5;
++    constexpr uint32_t BLE_EARLY_S=(BURST_PERIOD_S/40U)>5U?(BURST_PERIOD_S/40U):5U;
+     constexpr uint32_t BLE_TRANSFER_TIMEOUT_MS=CONFIG_BOARTAG_BLE_TRANSFER_TIMEOUT_MS;
+     // ANSMANN 1300-0015 : Li-ion 16340, 3,6 V / 850 mAh, min. fabricant 800 mAh.
+     constexpr float BATTERY_NOMINAL_V=3.6f;
+@@ -78,10 +84,12 @@ namespace cfg {
+     constexpr unsigned DAILY_QUEUE=180,RELAY_QUEUE=180,MAX_CONTACTS=32;
+     constexpr int64_t MIN_UTC=1700000000LL,MAX_UTC=4102444800LL;
+     static_assert(SAMPLE_HZ>=10.0f,"Minimum cahier des charges : 10 Hz");
+-    static_assert(BLE_ADV_DURATION_MIN_MS<=BLE_ADV_DURATION_MAX_MS,
+-        "La duree minimale d'annonce doit etre <= a la duree maximale");
+     static_assert(BLE_ADV_INTERVAL_MIN_MS<=BLE_ADV_INTERVAL_MAX_MS,
+         "L'intervalle minimal d'annonce doit etre <= a l'intervalle maximal");
+-    static_assert(BLE_SCAN_DURATION_MIN_MS<=BLE_SCAN_DURATION_MAX_MS,
+-        "La duree minimale de scan doit etre <= a la duree maximale");
++    static_assert(BLE_SLOT_PERIOD_S%BURST_PERIOD_S==0,
++        "Le creneau BLE doit tomber sur un reveil de rafale");
++    static_assert(86400U%BLE_SLOT_PERIOD_S==0,
++        "La periode BLE doit diviser exactement une journee");
++    static_assert(WAKE_OFFSET_S+BLE_EARLY_S<BURST_PERIOD_S/2U,
++        "Decalages de reveil incompatibles avec la periode de rafale");
+ }
+diff --git a/firmware/main/hardware.cpp b/firmware/main/hardware.cpp
+index 7c3479e..d2fe112 100644
+--- a/firmware/main/hardware.cpp
++++ b/firmware/main/hardware.cpp
+@@ -50,13 +50,15 @@ static bool attach(uint8_t address,i2c_master_dev_handle_t &d){
+ }
+ void hardwareInit(){
+     gpio_deep_sleep_hold_dis();
++    // Fixer le niveau AVANT de relacher le maintien : GPS_BACKUP ne doit pas
++    // passer a 0, meme brievement, sinon le L70 peut perdre ses ephemerides
++    // (demarrage a froid plus long, donc plus couteux). A verifier a l'oscilloscope.
+     for(gpio_num_t pin:{cfg::SENSOR_POWER,cfg::MEMORY_POWER,cfg::GPS_ENABLE,
+         cfg::GPS_BACKUP,cfg::LED_RED,cfg::LED_GREEN}){
+-        gpio_hold_dis(pin);
++        gpio_set_level(pin,pin==cfg::GPS_BACKUP?1:0);
+         gpio_set_direction(pin,GPIO_MODE_OUTPUT);
+-        gpio_set_level(pin,0);
++        gpio_hold_dis(pin);
+     }
+-    gpio_set_level(cfg::GPS_BACKUP,1);
+     i2c_master_bus_config_t c{};
+     c.i2c_port=I2C_NUM_0;
+     c.sda_io_num=cfg::SDA;
+@@ -174,8 +176,10 @@ bool readBurst(float &meanVedba){
+         gpio_set_level(cfg::SENSOR_POWER,0);
+         return false;
+     }
+-    waitMs(cfg::BURST_WAIT_MS);
+-    // FIFO autonome; NimBLE tourne pendant ce temps.
++    // FIFO autonome : le CPU dort en light sleep pendant le remplissage
++    // (auparavant : attente active ~10,5 s, CPU eveille). BLE et Wi-Fi sont
++    // arretes a ce stade du cycle.
++    lightSleepMs(cfg::BURST_WAIT_MS);
+     uint8_t length[2]{},raw[cfg::SAMPLE_COUNT*6];
+     ok=rd(imu,BMI2_FIFO_LENGTH_0_ADDR,length,2);
+     int bytes=((length[1]&0x3f)<<8)|length[0];
+@@ -222,6 +226,24 @@ static bool goodBcd(uint8_t x){return (x&15)<10&&(x>>4)<10;
+ int64_t utcNow(){time_t t=time(nullptr);
+     return t>=cfg::MIN_UTC&&t<cfg::MAX_UTC?t:0;
+ }
++int64_t utcNowMs(){
++    timeval tv{};
++    if(gettimeofday(&tv,nullptr)!=0)return 0;
++    if(tv.tv_sec<cfg::MIN_UTC||tv.tv_sec>=cfg::MAX_UTC)return 0;
++    return int64_t(tv.tv_sec)*1000LL+tv.tv_usec/1000;
++}
++void lightSleepMs(uint32_t ms){
++    if(!ms)return;
++    // Maintenir les rails (capteur, memoire, GPS) a leur niveau pendant le sommeil.
++    const gpio_num_t held[]={cfg::SENSOR_POWER,cfg::MEMORY_POWER,cfg::GPS_ENABLE,cfg::GPS_BACKUP};
++    for(gpio_num_t p:held)gpio_hold_en(p);
++    esp_sleep_enable_timer_wakeup(uint64_t(ms)*1000ULL);
++    const esp_err_t e=esp_light_sleep_start();
++    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
++    for(gpio_num_t p:held)gpio_hold_dis(p);
++    // Repli : si le light sleep est refuse, attendre normalement (CPU eveille).
++    if(e!=ESP_OK)waitMs(ms);
++}
+ bool rtcLoad(){
+     uint8_t flags=0,control=0,r[8]{};
+     if(!rd(rtc,0x1e,&flags,1)||(flags&0x02)||
+@@ -237,7 +259,10 @@ bool rtcLoad(){
+     if(t.tm_sec>59||t.tm_min>59||t.tm_hour>23||t.tm_mday<1||t.tm_mday>31||t.tm_mon<0||t.tm_mon>11)return false;
+     time_t e=mktime(&t);
+     if(e<cfg::MIN_UTC||e>=cfg::MAX_UTC)return false;
+-    timeval tv{e,0};
++    // Registre 0x10 du RV-8803 : centiemes de seconde. Utile pour aligner les
++    // creneaux BLE entre tags a mieux que la seconde.
++    const long centi=goodBcd(r[0])?dec(r[0]):0;
++    timeval tv{e,centi<100?centi*10000L:0L};
+     return settimeofday(&tv,nullptr)==0;
+ }
+ bool setUtc(int64_t utc){
+diff --git a/firmware/main/health.h b/firmware/main/health.h
+index eec7f02..5c4c5ef 100644
+--- a/firmware/main/health.h
++++ b/firmware/main/health.h
+@@ -56,7 +56,9 @@ public:
+     bool usable = false;
+ 
+     // Nouvelle version : protocole d'acquisition modifie.
+-    static constexpr uint32_t VERSION = 2;
++    // v3 : periode des rafales reglable (600 s par defaut au lieu de 240 s) ;
++    // une reference construite avec l'ancienne periode n'est pas reprise.
++    static constexpr uint32_t VERSION = 3;
+ 
+     void begin(int64_t utc)
+     {
+@@ -137,7 +139,7 @@ public:
+             return;
+         }
+ 
+-        if (s.version == 1) {
++        if (s.version == 1 || s.version == 2) {
+             // Ancien protocole : recommencer la reference.
+             // Preserver une ancienne alerte encore en attente
+             // si l'ancien etat nous a bien ete transmis.
+diff --git a/firmware/main/main.cpp b/firmware/main/main.cpp
+index cc35b17..7d29d30 100644
+--- a/firmware/main/main.cpp
++++ b/firmware/main/main.cpp
+@@ -28,9 +28,8 @@ RTC_DATA_ATTR static uint64_t lastEvent=0;
+ RTC_DATA_ATTR static uint8_t bootstrapWakeCount=0;
+ RTC_DATA_ATTR static uint8_t alertRetryCycles=0;
+ RTC_DATA_ATTR static bool rfAllowedState=false,batteryStateInitialized=false;
+-RTC_DATA_ATTR static uint32_t burstElapsedSeconds=0;
+-RTC_DATA_ATTR static uint32_t previousSleepSeconds=0,previousAwakeSeconds=0;
+-RTC_DATA_ATTR static bool burstClockInitialized=false;
++// Reveils sans heure UTC : compteur pour espacer les creneaux BLE non synchronises.
++RTC_DATA_ATTR static uint32_t unsyncedWakes=0;
+ static char tagId[24]{};
+ static uint32_t tagIdNumeric=0;
+ 
+@@ -362,12 +361,10 @@ extern "C" void app_main()
+ 
+     const bool timerWake = esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_TIMER;
+     leds::init();
+-    if(!timerWake){
+-        leds::startup();
+-    }else{
+-        leds::green(true);
+-        vTaskDelay(pdMS_TO_TICKS(300));
+-        leds::green(false);
++    // Signal LED au demarrage uniquement. Le clignotement de 300 ms a chaque
++    // reveil (~2 300 fois/jour auparavant) gardait le CPU eveille pour rien.
++    if(!timerWake){
++        leds::startup();
+     }
+ 
+     trace("LED initialisees et eteintes");
+@@ -417,22 +414,32 @@ extern "C" void app_main()
+     rtcLoad();
+     trace("APRES rtcLoad : UTC=%lld", static_cast<long long>(currentUtc()));
+ 
+-    uint64_t elapsed=0;
+-    if(!timerWake||!burstClockInitialized){
+-        elapsed=cfg::BURST_PERIOD_S;
+-        burstClockInitialized=true;
+-    }else{
+-        elapsed=static_cast<uint64_t>(burstElapsedSeconds)
+-            +previousSleepSeconds+previousAwakeSeconds;
++    // Chaque reveil fait une rafale. Avec l'heure UTC, les reveils sont alignes
++    // sur les multiples de BURST_PERIOD_S ; un sur BLE_SLOT_PERIOD_S/BURST_PERIOD_S
++    // ouvre aussi le creneau BLE commun a tous les tags.
++    const bool sampleDue=true;
++    bool bleDue=!timerWake;
++    int64_t slotStartMs=0;
++    {
++        const int64_t nowMs=utcNowMs();
++        if(nowMs!=0){
++            const int64_t periodMs=int64_t(cfg::BURST_PERIOD_S)*1000LL;
++            const int64_t boundaryMs=((nowMs+periodMs/2)/periodMs)*periodMs;
++            if((boundaryMs/1000LL)%cfg::BLE_SLOT_PERIOD_S==0){
++                bleDue=true;
++                slotStartMs=boundaryMs+int64_t(cfg::WAKE_OFFSET_S)*1000LL;
++            }
++            unsyncedWakes=0;
++        }else{
++            constexpr uint32_t wakesPerSlot=cfg::BLE_SLOT_PERIOD_S/cfg::BURST_PERIOD_S;
++            if(unsyncedWakes++%wakesPerSlot==0)bleDue=true;
++        }
+     }
+-    const bool sampleDue=elapsed>=cfg::BURST_PERIOD_S;
+-    burstElapsedSeconds=static_cast<uint32_t>(elapsed%cfg::BURST_PERIOD_S);
+ 
+     BatteryReading battery{NAN, false, false, false};
+     bool rfAllowed = false;
+     bool bleReady = false;
+     bool stationSeenThisCycle = false;
+-    int64_t burstCompletedMono=0;
+ 
+     int64_t nextBattery = 0;
+     int64_t nextStatus = 0;
+@@ -481,6 +488,24 @@ extern "C" void app_main()
+             trace("Autorisation GPS/Wi-Fi : %s", rfAllowed ? "OUI" : "NON");
+         }
+ 
++        // Creneau BLE en PREMIER, avant la rafale, le GPS et le Wi-Fi, pour
++        // que tous les tags l'ouvrent au meme instant.
++        const bool bleAllowed=!battery.valid||battery.volts>cfg::BATTERY_STOP_V;
++        if (bleAllowed && bleDue) {
++            if (slotStartMs != 0) {
++                // Reveil volontairement avance : attendre le debut exact en light sleep.
++                const int64_t waitMs = slotStartMs - utcNowMs();
++                if (waitMs > 0 && waitMs < 120000) {
++                    lightSleepMs(static_cast<uint32_t>(waitMs));
++                }
++            }
++            trace("Creneau BLE : annonce + scan simultanes %u ms",
++                  static_cast<unsigned>(cfg::BLE_WINDOW_MS));
++            bleReady=bleRunCycle(id);
++            if (!bleReady) trace("Cycle BLE indisponible");
++            stationSeenThisCycle=stationRecentlySeen();
++        }
++
+         int64_t utc = currentUtc();
+         if (utc != 0) {
+             health.advance(utc);
+@@ -490,7 +515,6 @@ extern "C" void app_main()
+             float vedba = NAN;
+             trace("AVANT readBurst : acquisition d'environ 10 s");
+             const bool burstOk = readBurst(vedba);
+-            burstCompletedMono=esp_timer_get_time();
+             trace("APRES readBurst : resultat=%d, VeDBA=%.6f",
+                   static_cast<int>(burstOk), static_cast<double>(vedba));
+ 
+@@ -523,16 +547,16 @@ extern "C" void app_main()
+ 
+         utc = currentUtc();
+         if (utc == 0 && rfAllowed
+-            && (bootstrapWakeCount==0 || bootstrapWakeCount>=100)) {
++            && (bootstrapWakeCount==0 || bootstrapWakeCount>=cfg::BURSTS_PER_HOUR)) {
+             bootstrapWakeCount=1;
+             trace("AVANT acquireGps : acquisition initiale UTC/position");
+             const Fix fix = acquireGps();
+-            trace("APRES acquireGps : valide=%d", static_cast<int>(fix.valid));
+-            if (fix.valid) {
+-                trace("Position GPS : latitude=%.6f, longitude=%.6f, UTC=%lld",
+-                      fix.lat, fix.lon, static_cast<long long>(fix.utc));
+-            } else {
+-                trace("Position GPS indisponible : aucun fix valide");
++            trace("APRES acquireGps : valide=%d", static_cast<int>(fix.valid));
++            if (fix.valid) {
++                trace("Position GPS : latitude=%.6f, longitude=%.6f, UTC=%lld",
++                      fix.lat, fix.lon, static_cast<long long>(fix.utc));
++            } else {
++                trace("Position GPS indisponible : aucun fix valide");
+             }
+ 
+             if (fix.valid && fix.utc >= cfg::MIN_UTC) {
+@@ -551,7 +575,7 @@ extern "C" void app_main()
+                     networkDisconnect();
+                 }
+             }
+-        } else if (utc == 0 && bootstrapWakeCount<100) {
++        } else if (utc == 0 && bootstrapWakeCount<cfg::BURSTS_PER_HOUR) {
+             ++bootstrapWakeCount;
+         } else if (utc != 0) {
+             bootstrapWakeCount=0;
+@@ -567,12 +591,12 @@ extern "C" void app_main()
+                 if (checkpoint()) {
+                     trace("AVANT acquireGps : tentative quotidienne");
+                     const Fix fix = acquireGps();
+-                    trace("APRES acquireGps : valide=%d", static_cast<int>(fix.valid));
+-            if (fix.valid) {
+-                trace("Position GPS : latitude=%.6f, longitude=%.6f, UTC=%lld",
+-                      fix.lat, fix.lon, static_cast<long long>(fix.utc));
+-            } else {
+-                trace("Position GPS indisponible : aucun fix valide");
++                    trace("APRES acquireGps : valide=%d", static_cast<int>(fix.valid));
++            if (fix.valid) {
++                trace("Position GPS : latitude=%.6f, longitude=%.6f, UTC=%lld",
++                      fix.lat, fix.lon, static_cast<long long>(fix.utc));
++            } else {
++                trace("Position GPS indisponible : aucun fix valide");
+             }
+                     if (fix.valid && fix.utc >= cfg::MIN_UTC) {
+                         app.lastFix = fix;
+@@ -591,7 +615,10 @@ extern "C" void app_main()
+                 makeDaily(utc, battery);
+                 day = utc / 86400LL;
+ 
+-                if (rfAllowed && brusselsHourReached(utc, cfg::WIFI_SEND_LOCAL_HOUR)
++                // Wi-Fi seulement si la balise de la borne vient d'etre entendue :
++                // inutile d'allumer le Wi-Fi (~8 s) en foret, loin de la borne.
++                if (rfAllowed && stationSeenThisCycle
++                    && brusselsHourReached(utc, cfg::WIFI_SEND_LOCAL_HOUR)
+                     && app.lastWifiDay < day) {
+                     const int64_t previousDay = app.lastWifiDay;
+                     app.lastWifiDay = day;
+@@ -604,18 +631,10 @@ extern "C" void app_main()
+             }
+         }
+ 
+-        const bool bleAllowed=!battery.valid||battery.volts>cfg::BATTERY_STOP_V;
+-        if (bleAllowed) {
+-            trace("Cycle BLE: annonce 2-3 s, scan 300-500 ms");
+-            bleReady=bleRunCycle(id);
+-            if (!bleReady) trace("Cycle BLE indisponible");
+-            stationSeenThisCycle=stationRecentlySeen();
+-        }
+-
+         if (rfAllowed && health.s.pending && stationSeenThisCycle
+             && alertRetryCycles==0) {
+             transmit();
+-            alertRetryCycles=10; // Environ 5 min entre tentatives, malgré les réveils BLE rapprochés.
++            alertRetryCycles=1; // Nouvelle tentative au prochain creneau BLE ou la borne est vue.
+         }
+ 
+         mono = esp_timer_get_time();
+@@ -628,13 +647,30 @@ extern "C" void app_main()
+             nextStatus = mono + 30000000LL;
+         }
+ 
+-        // Les réveils BLE sont rapprochés; les rafales restent espacées de 4 min.
++        // Un seul reveil par periode de rafale. Avec UTC : viser la prochaine
++        // frontiere + WAKE_OFFSET_S (avance de BLE_EARLY_S si c'est un creneau BLE).
++        // Sans UTC : periode relative, sans synchronisation entre tags.
+         app.health=health.s;
+-        const uint32_t sleepSeconds=bleNextPauseSeconds();
+-        previousSleepSeconds=sleepSeconds;
+-        const int64_t awakeUs=esp_timer_get_time()-(burstCompletedMono?burstCompletedMono:0);
+-        previousAwakeSeconds=static_cast<uint32_t>(awakeUs>0?awakeUs/1000000LL:0);
+-        trace("Deep sleep sans BLE pendant %u s",static_cast<unsigned>(sleepSeconds));
+-        deepSleepFor(static_cast<uint64_t>(sleepSeconds)*1000000ULL);
++        uint64_t sleepMs=0;
++        const int64_t endMs=utcNowMs();
++        const int64_t periodMs=int64_t(cfg::BURST_PERIOD_S)*1000LL;
++        if (endMs != 0) {
++            int64_t boundaryMs=(endMs/periodMs+1)*periodMs;
++            int64_t targetMs=0;
++            for (;;) {
++                targetMs=boundaryMs+int64_t(cfg::WAKE_OFFSET_S)*1000LL;
++                if ((boundaryMs/1000LL)%cfg::BLE_SLOT_PERIOD_S==0) {
++                    targetMs-=int64_t(cfg::BLE_EARLY_S)*1000LL;
++                }
++                if (targetMs-endMs >= 1000) break;
++                boundaryMs+=periodMs;
++            }
++            sleepMs=static_cast<uint64_t>(targetMs-endMs);
++        } else {
++            const int64_t awakeMs=esp_timer_get_time()/1000LL;
++            sleepMs=static_cast<uint64_t>(awakeMs+1000<periodMs?periodMs-awakeMs:1000);
++        }
++        trace("Deep sleep pendant %llu ms",static_cast<unsigned long long>(sleepMs));
++        deepSleepFor(sleepMs*1000ULL);
+     }
+ }
+diff --git a/firmware/main/platform.h b/firmware/main/platform.h
+index 197aa4a..572cb69 100644
+--- a/firmware/main/platform.h
++++ b/firmware/main/platform.h
+@@ -21,11 +21,12 @@ BatteryReading readBattery();
+ bool rtcLoad();
+ bool setUtc(int64_t utc);
+ int64_t utcNow();
++int64_t utcNowMs(); // 0 si l'heure est inconnue.
++void lightSleepMs(uint32_t ms);
+ Fix acquireGps();
+ [[noreturn]] void deepSleepFor(uint64_t sleepUs);
+ void emergencySleep();
+ bool bleRunCycle(uint32_t id);
+-uint32_t bleNextPauseSeconds();
+ bool stationRecentlySeen();
+ void contactsSnapshot(uint32_t day,ContactList &out);
+ void contactsPurge(uint32_t beforeDay);
+diff --git a/firmware/sdkconfig.defaults b/firmware/sdkconfig.defaults
+index 1443a56..bae8356 100644
+--- a/firmware/sdkconfig.defaults
++++ b/firmware/sdkconfig.defaults
+@@ -12,14 +12,13 @@ CONFIG_BT_NIMBLE_GATT_CLIENT=y
+ CONFIG_BT_NIMBLE_GATT_SERVER=y
+ CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+ CONFIG_BOARTAG_SERVER="http://192.168.1.9:8000"
+-CONFIG_BOARTAG_BLE_START_JITTER_MAX_MS=5000
+-CONFIG_BOARTAG_BLE_ADV_DURATION_MIN_MS=2000
+-CONFIG_BOARTAG_BLE_ADV_DURATION_MAX_MS=3000
++CONFIG_BOARTAG_BURST_PERIOD_S=600
++CONFIG_BOARTAG_GPS_TIMEOUT_S=60
++CONFIG_BOARTAG_BLE_START_JITTER_MAX_MS=0
++CONFIG_BOARTAG_BLE_SLOT_PERIOD_S=3600
++CONFIG_BOARTAG_BLE_WINDOW_MS=2000
+ CONFIG_BOARTAG_BLE_ADV_INTERVAL_MIN_MS=200
+ CONFIG_BOARTAG_BLE_ADV_INTERVAL_MAX_MS=300
+-CONFIG_BOARTAG_BLE_SCAN_DURATION_MIN_MS=300
+-CONFIG_BOARTAG_BLE_SCAN_DURATION_MAX_MS=500
+-CONFIG_BOARTAG_BLE_PAUSE_S=30
+ CONFIG_BOARTAG_BLE_TRANSFER_TIMEOUT_MS=20000
+ CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
+ CONFIG_ESP_MAIN_TASK_STACK_SIZE=12288
+diff --git a/firmware/tools/budget_firmware.py b/firmware/tools/budget_firmware.py
+new file mode 100644
+index 0000000..c4c4472
+--- /dev/null
++++ b/firmware/tools/budget_firmware.py
+@@ -0,0 +1,80 @@
++#!/usr/bin/env python3
++"""Budget energie du firmware terrain BoarTag : avant / apres le profil 6 mois.
++
++Trois sortes de valeurs, a ne pas confondre :
++  MESURE   : moyenne des 3 lectures de la feuille « Mesures » de
++             Budget_energie_Boartag.xlsx (courants en mA).
++  CODE     : durees tirees des constantes du firmware.
++  HYPOTHESE: valeurs NON mesurees (durees de demarrage, light sleep, veille).
++             A remplacer par des mesures PowerBench (BASE_LIGHT, BASE_DEEP...).
++
++Usage : python budget_firmware.py
++"""
++
++# --- MESURE (xlsx, feuille Mesures, moyenne de 3 lectures) -----------------
++I_CPU = 28.67    # « Processeur actif »
++I_ACC = 32.67    # « Acc + VeDBA » (CPU eveille pendant la rafale)
++I_GPS = 52.00    # « GPS fix »
++I_SCAN = 104.33  # « BLE scan »
++I_ADV = 80.67    # « BLE ADV »
++I_NVS = 59.67    # « NVS write »
++I_WIFI = 26.00   # « WiFi connect » (valeur basse, a recontroler)
++
++# --- HYPOTHESES (non mesurees) ----------------------------------------------
++T_BOOT = 0.30        # s, reveil deep sleep -> app_main + init (CPU)
++T_BLE_INIT = 0.50    # s, demarrage/arret NimBLE (CPU)
++T_NVS = 0.05         # s par sauvegarde NVS
++I_LIGHT = 0.8        # mA, light sleep : valeur typique de la fiche ESP32, NON mesuree
++I_WINDOW = I_SCAN    # mA, annonce + scan simultanes : borne par le courant de scan
++T_WIFI_TRY = 8.5     # s, tentative Wi-Fi quotidienne sans borne (timeout 8 s)
++
++# --- Batterie et cible -------------------------------------------------------
++CAP_MAH = 850.0
++UTILE = 0.80
++JOURS = 182.625
++CIBLE = CAP_MAH * UTILE / JOURS     # 3,72 mAh/jour (avec 20 % de reserve)
++LIMITE = CAP_MAH / JOURS            # 4,65 mAh/jour (sans reserve)
++
++
++def actuel(i_veille_ua, t_gps):
++    """Firmware d'origine : cycle BLE toutes les ~36 s, rafale toutes les 240 s."""
++    t_cpu = T_BOOT + 0.30 + 0.032 + 2.5 + T_BLE_INIT   # boot, LED 300 ms, ADC, jitter moyen 2,5 s
++    q_cycle = t_cpu * I_CPU + 2.5 * I_ADV + 0.4 * I_SCAN  # annonce 2-3 s, scan 0,3-0,5 s
++    t_cycle_eveille = t_cpu + 2.9
++    t_rafale = 10.56
++    n = (86400 - 360 * t_rafale) / (30 + t_cycle_eveille)   # pause 30 s
++    q = n * q_cycle + 360 * t_rafale * I_ACC
++    q += 24 * T_NVS * I_NVS + t_gps * I_GPS + T_WIFI_TRY * I_WIFI
++    q += n * 30 * i_veille_ua / 1000
++    return q / 3600, n
++
++
++def propose(i_veille_ua, t_gps, periode=600, periode_ble=3600, fenetre=2.0):
++    """Profil 6 mois : rafale en light sleep, creneau BLE synchronise."""
++    n = 86400 / periode
++    nb = 86400 / periode_ble
++    q = n * ((T_BOOT + 0.032 + 0.06) * I_CPU + 10.54 * I_LIGHT)
++    q += nb * (T_BLE_INIT * I_CPU + fenetre * I_WINDOW + 10 * I_LIGHT)  # 10 s d'attente moyenne en light sleep
++    q += 24 * T_NVS * I_NVS + t_gps * I_GPS   # Wi-Fi seulement si borne vue : 0 en foret
++    eveille = n * (T_BOOT + 10.6) + nb * (T_BLE_INIT + fenetre + 10) + t_gps
++    q += (86400 - eveille) * i_veille_ua / 1000
++    return q / 3600
++
++
++def ligne(nom, mah):
++    print(f"{nom:<52} {mah:6.2f} mAh/j  {mah / 24 * 1000:6.0f} uA  "
++          f"{CAP_MAH * UTILE / mah:6.0f} j (80 %)  {CAP_MAH / mah:6.0f} j (100 %)")
++
++
++if __name__ == "__main__":
++    print(f"Cible : {CIBLE:.2f} mAh/j ({CIBLE / 24 * 1000:.0f} uA) avec 20 % de reserve ; "
++          f"limite {LIMITE:.2f} mAh/j ({LIMITE / 24 * 1000:.0f} uA)\n")
++    q, n = actuel(10, 100)
++    ligne(f"ACTUEL (veille 10 uA, GPS 100 s, {n:.0f} reveils/j)", q)
++    print()
++    for per, ble, win in [(600, 3600, 2.0), (240, 3600, 2.0), (600, 1800, 2.0)]:
++        for veille in (10, 30, 50):
++            for gps in (30, 60):
++                ligne(f"rafale {per} s, BLE {win:.0f} s/{ble // 60} min, veille {veille} uA, GPS {gps} s",
++                      propose(veille, gps, per, ble, win))
++        print()
