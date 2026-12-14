@@ -1,0 +1,59 @@
+menu "BoarTag - station Wi-Fi"
+config BOARTAG_SSID
+    string "SSID de la borne"
+    default ""
+config BOARTAG_PASSWORD
+    string "Mot de passe WPA2 de la borne"
+    default ""
+config BOARTAG_SERVER
+    string "URL de base, sans slash final"
+    default "http://192.168.1.9:8000"
+
+config BOARTAG_BURST_PERIOD_S
+    int "Période des rafales accéléromètre (s), doit diviser 3600"
+    range 120 3600
+    default 600
+    help
+        Ancienne valeur : 240 (15 rafales/h). Profil 6 mois : 600 (6 rafales/h).
+        Les critères de qualité (75 % par heure, 80 % sur 24 h) suivent cette valeur.
+
+config BOARTAG_GPS_TIMEOUT_S
+    int "Délai maximal d'une tentative GPS (s)"
+    range 30 180
+    default 60
+    help
+        Ancienne valeur : 100 s. Une tentative quotidienne.
+
+config BOARTAG_BLE_START_JITTER_MAX_MS
+    int "Décalage initial aléatoire maximal (ms), 0 avec créneaux synchronisés"
+    range 0 10000
+    default 0
+
+config BOARTAG_BLE_SLOT_PERIOD_S
+    int "Période des créneaux BLE synchronisés sur l'UTC (s)"
+    range 600 86400
+    default 3600
+    help
+        Doit être un multiple de la période des rafales et diviser 86400.
+        Ancien comportement : un cycle BLE toutes les ~36 s.
+
+config BOARTAG_BLE_WINDOW_MS
+    int "Durée du créneau BLE : annonce et scan simultanés (ms)"
+    range 500 10000
+    default 2000
+
+config BOARTAG_BLE_ADV_INTERVAL_MIN_MS
+    int "Intervalle minimal entre annonces BLE (ms)"
+    range 100 1000
+    default 200
+
+config BOARTAG_BLE_ADV_INTERVAL_MAX_MS
+    int "Intervalle maximal entre annonces BLE (ms)"
+    range 100 1000
+    default 300
+
+config BOARTAG_BLE_TRANSFER_TIMEOUT_MS
+    int "Délai maximal d'une connexion et d'un transfert BLE (ms)"
+    range 5000 60000
+    default 20000
+endmenu
