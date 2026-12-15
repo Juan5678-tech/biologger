@@ -65,7 +65,7 @@ une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
   Synchronisation système/RTC après GPS; accès système UTC ensuite.
 - Rapport de la journée précédente après 00:30 UTC; position GPS datée séparément.
 - GPS/Wi-Fi bloquants dans la tâche principale mais bornés; NimBLE reste une tâche
-  séparée. Un contrôle peut être retardé par une opération en cours (~100 s GPS).
+  séparée. Un contrôle peut être retardé par une opération en cours (≤ 60 s pour le GPS).
 - Les résumés utilisent NVS interne; la NAND externe n'est pas exploitée.
 
 ## Référence et détection d'activité (calcul interne, rien n'est envoyé)
@@ -81,12 +81,12 @@ relative, pas un diagnostic viral ni un seuil universel en g.
 Réarmement après une fenêtre valide >0,90*référence : hystérésis logicielle proposée.
 La référence ne s'adapte pas à une baisse prolongée. La période de référence doit
 correspondre à un animal présumé sain; le firmware ne peut pas le certifier.
-Une seule alerte non acquittée est conservée; les épisodes ultérieurs ne remplacent
-pas cet événement tant qu'il attend sa transmission.
+Un épisode détecté reste uniquement dans l'état interne du tag (NVS) ; il n'est ni
+envoyé au serveur ni inclus dans le rapport quotidien.
 
 ## Persistance et transmission
 État et référence conservés en RTC RAM entre les cycles de deep sleep et sauvegardés
-en NVS chaque heure et avant alerte, version + CRC32. Un redémarrage complet restaure
+en NVS chaque heure, version + CRC32. Un redémarrage complet restaure
 le dernier point de contrôle valide. File locale de 180 rapports et file relais de
 180 rapports, sans écrasement d'un rapport non acquitté.
 Les contacts BLE sont conservés en RTC RAM entre les cycles; un redémarrage complet
@@ -122,15 +122,15 @@ acquisition continuent, GPS/Wi-Fi restent inhibés jusqu'à une mesure valide.
 Au-delà de 2450 mV sur l'ADC, qualité hors plage de meilleure précision; la mesure
 batterie est approximative et ne doit pas être interprétée comme un SOC fiable.
 La mesure doit être confrontée au multimètre avant de se fier aux coupures.
-Les mesures estimées dans MESURES.xlsx donnent 0,0587 mAh pour une rafale de 10,56 s.
-À 360 rafales/jour, l'accéléromètre seul représente environ 21,1 mAh/jour et au plus
-38 à 40 jours avec 800 à 850 mAh. Le cycle BLE répété toute la journée, le GPS, le
-Wi-Fi, la veille, l'auto-décharge et les pertes du régulateur réduisent encore ce chiffre.
-Le profil demandé ne peut donc pas atteindre six mois avec cette batterie selon ces
-mesures. Pour 180 jours, la consommation totale moyenne devrait rester sous 0,185 mA
-(batterie minimale) et la rafale coûter au plus 0,0123 mAh si elle seule consommait
-toute l'énergie disponible; GPS, radio et veille réduisent encore ce budget.
-Confirmer les courants avec un analyseur adapté avant d'utiliser l'estimation pour le terrain.
+Budget énergie (détail et calcul : BUDGET_6_MOIS.md, tools/budget_firmware.py) :
+pour 183 jours avec 850 mAh, le courant moyen doit rester sous 194 µA (4,65 mAh/j),
+ou 155 µA (3,72 mAh/j) avec 20 % de réserve. Le profil d'origine (rafale toutes les
+240 s CPU éveillé, cycle BLE toutes les ~36 s) était estimé à environ 254 mAh/j, soit
+3 jours. Le profil 6 mois actuel est estimé à 3,0–4,4 mAh/j, soit 155 à 226 jours
+selon le courant de veille profonde (10 à 50 µA, NON mesuré) et la durée du GPS.
+Ces chiffres combinent des courants lus au multimètre (résolution de quelques mA) et
+des durées supposées : six mois ne sont pas démontrés. Mesurer la veille profonde et
+intégrer les phases avec un analyseur adapté avant tout déploiement.
 
 ## Périmètre explicite
 Implémentés : acquisition, VeDBA, référence (calcul interne, alerte non envoyée), cycles BLE/GATT
