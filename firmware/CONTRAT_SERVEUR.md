@@ -3,10 +3,7 @@ Le serveur n'est pas inclus. Il doit accepter des objets JSON individuels.
 
 GET /time -> HTTP 200, {"epoch": 1800000000}
 
-POST /alert -> HTTP 2xx uniquement après stockage durable :
-{"tagId":"BT_123456","eventId":"BT_123456-1800000000",
- "alertType":"LOW_ACTIVITY","timestamp":1800000000,"vedba24h":0.039,
- "baselineVedba":0.05,"thresholdRatio":0.8,"coverage":1.0,"windowHours":24}
+Aucune alerte n'est envoyée (route /alert supprimée) : le tag n'envoie que le rapport quotidien.
 
 POST /batch -> un rapport quotidien par requête (malgré le nom historique de la route).
 Le rapport ne contient QUE ces champs (exemple réel produit par le code, valeurs fictives) :
@@ -22,10 +19,10 @@ Le rapport ne contient QUE ces champs (exemple réel produit par le code, valeur
 Taille mesurée sur le JSON produit : 133 à 175 octets pour 0 à 2 contacts, 936 octets au
 maximum (32 contacts), en-têtes HTTP non comptés.
 Ne sont plus envoyés : eventId, recordType, utcDay, baselineVedba, validBursts,
-batteryCalibrated, gpsValid (redondant avec gps:null). Ils restent dans le tag (alerte).
+batteryCalibrated, gpsValid (redondant avec gps:null). Ils restent dans le tag.
 Les contacts sont des réceptions BLE, pas une preuve de contact physique ni de
 transmission du virus. La position peut être ancienne : lire gps.t.
 Le relais BLE ne transfère que ces rapports quotidiens, pas les XYZ bruts. Le tag
 relais garde les rapports dans sa file NVS jusqu'à l'acquittement HTTP 2xx.
-Dédupliquer les alertes par eventId et les rapports par id + time. Un 2xx sans stockage durable perdrait
+Dédupliquer les rapports par id + time. Un 2xx sans stockage durable perdrait
 l'événement puisque le tag considère la transmission acquittée.

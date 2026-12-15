@@ -68,7 +68,8 @@ une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
   séparée. Un contrôle peut être retardé par une opération en cours (~100 s GPS).
 - Les résumés utilisent NVS interne; la NAND externe n'est pas exploitée.
 
-## Référence et alerte sanitaire
+## Référence et détection d'activité (calcul interne, rien n'est envoyé)
+Le détecteur reste calculé dans le tag, mais aucune alerte n'est transmise au serveur.
 48 h exclues à partir de la première UTC fiable, puis 7 journées UTC complètes
 VALIDES pour constituer une référence fixe. Le délai réel peut dépasser 9 jours.
 Chaque jour/fenêtre doit contenir >=80 % des rafales et >=75 % par heure
@@ -90,11 +91,11 @@ le dernier point de contrôle valide. File locale de 180 rapports et file relais
 180 rapports, sans écrasement d'un rapport non acquitté.
 Les contacts BLE sont conservés en RTC RAM entre les cycles; un redémarrage complet
 peut les faire perdre.
-L'alerte est envoyée avant les rapports. Une réponse 2xx vaut acquittement; le
-serveur doit stocker durablement avant de répondre et dédupliquer (alertes : eventId ;
-rapports : id + time). Le rapport quotidien ne contient que id, time, gps, vedba,
+Aucune alerte n'est envoyée. Une réponse 2xx vaut acquittement; le
+serveur doit stocker durablement avant de répondre et dédupliquer les
+rapports par id + time. Le rapport quotidien ne contient que id, time, gps, vedba,
 battery et contacts (voir CONTRAT_SERVEUR.md et main/report_json.cpp).
-Les alertes attendent le Wi-Fi ou le prochain cycle BLE; le relais peut transmettre
+Le relais peut transmettre
 les rapports en attente vers un autre tag. Une session Wi-Fi quotidienne; les échecs
 sont repris au cycle quotidien suivant. Le Wi-Fi n'est allumé que si la balise de
 la borne a été entendue au créneau BLE. Wi-Fi coupé en fin de session. Budget vérifié entre requêtes : une requête
@@ -132,7 +133,7 @@ toute l'énergie disponible; GPS, radio et veille réduisent encore ce budget.
 Confirmer les courants avec un analyseur adapté avant d'utiliser l'estimation pour le terrain.
 
 ## Périmètre explicite
-Implémentés : acquisition, VeDBA, référence, alerte relative, cycles BLE/GATT
+Implémentés : acquisition, VeDBA, référence (calcul interne, alerte non envoyée), cycles BLE/GATT
 de relais pour les rapports quotidiens, contacts, GPS, RTC, mesure batterie, files
 NVS et transfert HTTP.
 NON implémentés : enregistrement durable des XYZ bruts, chiffrement/authentification
