@@ -1,0 +1,7 @@
+# Name,Type,SubType,Offset,Size
+# Firmware de TEST (marche) : application reduite a 1,5 Mo, le reste de la
+# flash de 4 Mo sert de journal (partition "marche", ~2,4 Mo, ~4 h a 1 Hz).
+nvs,data,nvs,0x9000,0x6000
+phy_init,data,phy,0xF000,0x1000
+factory,app,factory,0x10000,0x180000
+marche,data,0x40,0x190000,0x270000
