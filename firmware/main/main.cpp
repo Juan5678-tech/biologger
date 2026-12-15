@@ -3,6 +3,7 @@
 #include "platform.h"
 #include "health.h"
 #include "persistence.h"
+#include "report_json.h"
 #include "esp_err.h"
 #include "esp_timer.h"
 #include "esp_mac.h"
@@ -26,7 +27,6 @@ RTC_DATA_ATTR static AppState app{};
 RTC_DATA_ATTR static int64_t lastSavedHour=-1;
 RTC_DATA_ATTR static uint64_t lastEvent=0;
 RTC_DATA_ATTR static uint8_t bootstrapWakeCount=0;
-RTC_DATA_ATTR static uint8_t alertRetryCycles=0;
 RTC_DATA_ATTR static bool rfAllowedState=false,batteryStateInitialized=false;
 // Reveils sans heure UTC : compteur pour espacer les creneaux BLE non synchronises.
 RTC_DATA_ATTR static uint32_t unsyncedWakes=0;
@@ -103,143 +103,32 @@ static bool checkpoint()
     return ok;
 }
 
-static void number(cJSON *object, const char *key, double value)
-{
-    if (std::isfinite(value)) {
-        cJSON_AddNumberToObject(object, key, value);
-    } else {
-        cJSON_AddNullToObject(object, key);
-    }
-}
-
-static bool postAlert()
-{
-    const Alert &alert = health.s.alert;
-    char eventId[64];
-    snprintf(eventId, sizeof(eventId), "%s-%llu", tagId,
-             static_cast<unsigned long long>(alert.id));
-
-    cJSON *object = cJSON_CreateObject();
-    if (object == nullptr) {
-        trace("ERREUR : allocation JSON alerte");
-        return false;
-    }
-
-    cJSON_AddStringToObject(object, "tagId", tagId);
-    cJSON_AddStringToObject(object, "eventId", eventId);
-    cJSON_AddStringToObject(object, "alertType", "LOW_ACTIVITY");
-    number(object, "timestamp", alert.id);
-    number(object, "vedba24h", alert.observed);
-    number(object, "baselineVedba", alert.baseline);
-    number(object, "thresholdRatio", 0.8);
-    number(object, "coverage", alert.coverage);
-    number(object, "windowHours", 24);
-
-    char *json = cJSON_PrintUnformatted(object);
-    bool ok = false;
-    if (json != nullptr) {
-        trace("AVANT POST /alert");
-        ok = networkPost("/alert", json);
-        trace("APRES POST /alert : %s", ok ? "OK" : "ECHEC");
-        cJSON_free(json);
-    }
-    cJSON_Delete(object);
-    return ok;
-}
-
 static bool postDaily(const DailyReport &report,uint32_t originId)
 {
-    cJSON *object = cJSON_CreateObject();
-    if (object == nullptr) {
-        trace("ERREUR : allocation JSON rapport");
+    // Rapport réduit : id, heure, GPS, VeDBA, batterie, contacts (voir report_json.h).
+    char *json = dailyReportJson(report, originId);
+    if (json == nullptr) {
+        trace("ERREUR : construction JSON rapport");
         return false;
     }
-
-    char originTag[24];
-    snprintf(originTag,sizeof(originTag),"BT_%06lX",static_cast<unsigned long>(originId&0xFFFFFFU));
-    char eventId[64];
-    snprintf(eventId, sizeof(eventId), "%s-day-%llu", originTag,
-             static_cast<unsigned long long>(report.id));
-
-    cJSON_AddStringToObject(object, "tagId", originTag);
-    cJSON_AddStringToObject(object, "eventId", eventId);
-    cJSON_AddStringToObject(object, "recordType", "DAILY");
-    number(object, "timestamp", report.utc);
-    number(object, "utcDay", report.id);
-    number(object, "vedba", report.vedba);
-    number(object, "baselineVedba",
-           report.baselineReady ? report.baseline : NAN);
-    number(object, "validBursts", report.validBursts);
-    number(object, "batteryVoltage", report.volts);
-    cJSON_AddBoolToObject(object, "batteryCalibrated", report.batteryCalibrated);
-    cJSON_AddBoolToObject(object, "gpsValid", report.fix.valid);
-    number(object, "latitude", report.fix.valid ? report.fix.lat : NAN);
-    number(object, "longitude", report.fix.valid ? report.fix.lon : NAN);
-    number(object, "positionTimestamp", report.positionUtc);
-
-    cJSON *contacts = cJSON_AddArrayToObject(object, "contacts");
-    if (contacts == nullptr) {
-        cJSON_Delete(object);
-        return false;
-    }
-
-    for (unsigned i = 0; i < report.contacts.count; ++i) {
-        cJSON *contact = cJSON_CreateObject();
-        if (contact == nullptr) {
-            cJSON_Delete(object);
-            return false;
-        }
-        number(contact, "id", report.contacts.items[i].id);
-        number(contact, "rssi", report.contacts.items[i].rssi);
-        number(contact, "advertisements", report.contacts.items[i].hits);
-        if (!cJSON_AddItemToArray(contacts, contact)) {
-            cJSON_Delete(contact);
-            cJSON_Delete(object);
-            return false;
-        }
-    }
-
-    char *json = cJSON_PrintUnformatted(object);
-    bool ok = false;
-    if (json != nullptr) {
-        trace("AVANT POST /batch");
-        ok = networkPost("/batch", json);
-        trace("APRES POST /batch : %s", ok ? "OK" : "ECHEC");
-        cJSON_free(json);
-    }
-    cJSON_Delete(object);
+    trace("AVANT POST /batch (%u octets)", static_cast<unsigned>(strlen(json)));
+    const bool ok = networkPost("/batch", json);
+    trace("APRES POST /batch : %s", ok ? "OK" : "ECHEC");
+    cJSON_free(json);
     return ok;
 }
 
-// Une session reseau : alerte prioritaire, puis rapports en attente.
+// Une session reseau : rapports quotidiens en attente (aucune alerte envoyee).
 // Le budget est controle ENTRE requetes ; leurs delais doivent aussi
 // etre limites dans l'implementation reseau de platform.
 static void transmit()
 {
-    if (health.s.pending && !checkpoint()) {
-        return;
-    }
-
     const int64_t start = esp_timer_get_time();
     trace("AVANT networkConnect");
     const bool connected = networkConnect();
     trace("APRES networkConnect : %s", connected ? "OK" : "ECHEC");
     if (!connected) {
         return;
-    }
-
-    if (health.s.pending) {
-        if (!postAlert()) {
-            networkDisconnect();
-            return;
-        }
-        health.s.pending = false;
-        if (!checkpoint()) {
-            // Conserver le meme identifiant pour une reprise idempotente.
-            health.s.pending = true;
-            networkDisconnect();
-            return;
-        }
     }
 
     if (!currentUtc()) {
@@ -383,7 +272,6 @@ extern "C" void app_main()
         if (stateLoaded) health.s = app.health;
         lastSavedHour=-1;
         lastEvent=0;
-        alertRetryCycles=0;
         bootstrapWakeCount=0;
         rfAllowedState=false;
         batteryStateInitialized=false;
@@ -449,7 +337,6 @@ extern "C" void app_main()
     while (true) {
         int64_t mono = esp_timer_get_time();
         stationSeenThisCycle=false;
-        if(alertRetryCycles) --alertRetryCycles;
 
         if (mono >= nextBattery) {
             trace("AVANT readBattery");
@@ -629,12 +516,6 @@ extern "C" void app_main()
                     }
                 }
             }
-        }
-
-        if (rfAllowed && health.s.pending && stationSeenThisCycle
-            && alertRetryCycles==0) {
-            transmit();
-            alertRetryCycles=1; // Nouvelle tentative au prochain creneau BLE ou la borne est vue.
         }
 
         mono = esp_timer_get_time();
