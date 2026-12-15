@@ -91,7 +91,9 @@ le dernier point de contrôle valide. File locale de 180 rapports et file relais
 Les contacts BLE sont conservés en RTC RAM entre les cycles; un redémarrage complet
 peut les faire perdre.
 L'alerte est envoyée avant les rapports. Une réponse 2xx vaut acquittement; le
-serveur doit stocker durablement avant de répondre et dédupliquer par eventId.
+serveur doit stocker durablement avant de répondre et dédupliquer (alertes : eventId ;
+rapports : id + time). Le rapport quotidien ne contient que id, time, gps, vedba,
+battery et contacts (voir CONTRAT_SERVEUR.md et main/report_json.cpp).
 Les alertes attendent le Wi-Fi ou le prochain cycle BLE; le relais peut transmettre
 les rapports en attente vers un autre tag. Une session Wi-Fi quotidienne; les échecs
 sont repris au cycle quotidien suivant. Le Wi-Fi n'est allumé que si la balise de

@@ -3,6 +3,7 @@
 #include "platform.h"
 #include "health.h"
 #include "persistence.h"
+#include "report_json.h"
 #include "esp_err.h"
 #include "esp_timer.h"
 #include "esp_mac.h"
@@ -149,65 +150,16 @@ static bool postAlert()
 
 static bool postDaily(const DailyReport &report,uint32_t originId)
 {
-    cJSON *object = cJSON_CreateObject();
-    if (object == nullptr) {
-        trace("ERREUR : allocation JSON rapport");
+    // Rapport réduit : id, heure, GPS, VeDBA, batterie, contacts (voir report_json.h).
+    char *json = dailyReportJson(report, originId);
+    if (json == nullptr) {
+        trace("ERREUR : construction JSON rapport");
         return false;
     }
-
-    char originTag[24];
-    snprintf(originTag,sizeof(originTag),"BT_%06lX",static_cast<unsigned long>(originId&0xFFFFFFU));
-    char eventId[64];
-    snprintf(eventId, sizeof(eventId), "%s-day-%llu", originTag,
-             static_cast<unsigned long long>(report.id));
-
-    cJSON_AddStringToObject(object, "tagId", originTag);
-    cJSON_AddStringToObject(object, "eventId", eventId);
-    cJSON_AddStringToObject(object, "recordType", "DAILY");
-    number(object, "timestamp", report.utc);
-    number(object, "utcDay", report.id);
-    number(object, "vedba", report.vedba);
-    number(object, "baselineVedba",
-           report.baselineReady ? report.baseline : NAN);
-    number(object, "validBursts", report.validBursts);
-    number(object, "batteryVoltage", report.volts);
-    cJSON_AddBoolToObject(object, "batteryCalibrated", report.batteryCalibrated);
-    cJSON_AddBoolToObject(object, "gpsValid", report.fix.valid);
-    number(object, "latitude", report.fix.valid ? report.fix.lat : NAN);
-    number(object, "longitude", report.fix.valid ? report.fix.lon : NAN);
-    number(object, "positionTimestamp", report.positionUtc);
-
-    cJSON *contacts = cJSON_AddArrayToObject(object, "contacts");
-    if (contacts == nullptr) {
-        cJSON_Delete(object);
-        return false;
-    }
-
-    for (unsigned i = 0; i < report.contacts.count; ++i) {
-        cJSON *contact = cJSON_CreateObject();
-        if (contact == nullptr) {
-            cJSON_Delete(object);
-            return false;
-        }
-        number(contact, "id", report.contacts.items[i].id);
-        number(contact, "rssi", report.contacts.items[i].rssi);
-        number(contact, "advertisements", report.contacts.items[i].hits);
-        if (!cJSON_AddItemToArray(contacts, contact)) {
-            cJSON_Delete(contact);
-            cJSON_Delete(object);
-            return false;
-        }
-    }
-
-    char *json = cJSON_PrintUnformatted(object);
-    bool ok = false;
-    if (json != nullptr) {
-        trace("AVANT POST /batch");
-        ok = networkPost("/batch", json);
-        trace("APRES POST /batch : %s", ok ? "OK" : "ECHEC");
-        cJSON_free(json);
-    }
-    cJSON_Delete(object);
+    trace("AVANT POST /batch (%u octets)", static_cast<unsigned>(strlen(json)));
+    const bool ok = networkPost("/batch", json);
+    trace("APRES POST /batch : %s", ok ? "OK" : "ECHEC");
+    cJSON_free(json);
     return ok;
 }
 
