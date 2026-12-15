@@ -38,6 +38,7 @@ qu'environ **7–8 minutes d'éveil par jour** au total.
 | 7 | Délai GPS 100 s → **60 s** (`BOARTAG_GPS_TIMEOUT_S`) | `config.h` | Un peu moins de fixes dans les conditions difficiles (couvert dense, animal couché) |
 | 8 | `GPS_BACKUP` n'est plus forcé à 0 au démarrage (risque de perte des éphémérides) | `hardware.cpp` | Fix plus rapide attendu (démarrage à chaud), à vérifier |
 | 9 | Sans UTC : tentative GPS de démarrage une fois par heure (ancienne logique : tous les 100 réveils) | `main.cpp` | Aucun |
+| 10 | Rapport quotidien réduit à id, heure, GPS, VeDBA, batterie, contacts ; alerte LOW_ACTIVITY plus envoyée (calcul interne conservé) | `report_json.cpp`, `main.cpp` | La baisse d'activité n'est plus signalée au serveur ; elle doit être déduite des VeDBA quotidiennes reçues |
 
 ## 4. Estimation après modification
 Les durées de démarrage, le courant de light sleep et le courant de veille profonde ne sont
@@ -49,8 +50,10 @@ Les durées de démarrage, le courant de light sleep et le courant de veille pro
 | 30 µA | 3,48 mAh/j → 195 j | 3,92 mAh/j → 174 j |
 | 50 µA | 3,95 mAh/j → 172 j | 4,39 mAh/j → 155 j |
 
-(jours calculés sur 80 % de 850 mAh). La cible de 3,72 mAh/j est tenue si la veille
-réelle de la carte reste sous ~30 µA. **Six mois ne sont pas démontrés** : il faut
+(jours calculés sur 80 % de 850 mAh). Le firmware ayant un délai GPS de 60 s, la
+colonne de référence est « GPS 60 s » : 3,5 à 4,4 mAh/j, soit 155 à 197 jours. La
+limite de 4,65 mAh/j est tenue dans tous les cas du tableau ; la cible de 3,72 mAh/j
+(20 % de réserve) ne l'est que si la veille reste sous ~20 µA (~30 µA si le fix prend 30 s). **Six mois ne sont pas démontrés** : il faut
 d'abord mesurer la veille profonde avec un instrument de résolution µA.
 
 Variantes (même script) : garder la rafale à 240 s donne 4,2–5,5 mAh/j (123–162 j) ;

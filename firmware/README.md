@@ -3,8 +3,8 @@
 ## Nature de cette livraison
 Firmware ESP-IDF BoarTag révisé pour l'acquisition par rafales et le relais de
 rapports quotidiens entre tags. Le code conserve l'organisation du projet.
-Cette révision n'a pas été compilée avec ESP-IDF ni exécutée sur la carte dans
-cette session; elle ne constitue pas encore un binaire validé à flasher.
+Cette version n'a pas encore été compilée avec ESP-IDF ni exécutée sur la carte;
+elle ne constitue pas encore un binaire validé à flasher.
 
 Le seul code tiers hors ESP-IDF est le pilote Bosch BMI270 v2.113.0 : il est
 récupéré automatiquement par CMake depuis le dépôt officiel au premier build.
@@ -13,7 +13,7 @@ sa licence BSD-3-Clause se trouvent dans son dépôt; ils ne sont pas embarqués
 l'archive. Ce n'est pas une distribution hors ligne de la toolchain ou d'ESP-IDF.
 
 ## Compilation et paramètres de borne
-Cible ESP32-PICO-D4 / ESP32, interfaces d'ESP-IDF récentes (projet initial : 6.1.0).
+Cible ESP32-PICO-D4 / ESP32, ESP-IDF 6.1.1 (version fixée dans dependencies.lock).
 Installer et activer ESP-IDF, puis dans le dossier du projet :
 
     idf.py set-target esp32
@@ -45,7 +45,9 @@ une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
 - Une connexion GATT engagée peut se poursuivre jusqu'à 20 s pour terminer un échange
   de rapports.
 - Le tag à ID inférieur initie la connexion; les deux tags échangent leurs rapports
-  quotidiens en attente par GATT.
+  quotidiens en attente par GATT. À vérifier sur carte : la connexion est lancée
+  pendant un scan actif, ce que NimBLE refuse normalement (BLE_HS_EBUSY) ; le relais
+  entre tags n'a donc peut-être jamais lieu en pratique.
 - Un rapport est acquitté chez l'émetteur seulement après l'enregistrement durable
   dans la file de relais du récepteur. Les tags gardent ainsi le rapport si la file
   du voisin est pleine ou si la liaison s'interrompt.

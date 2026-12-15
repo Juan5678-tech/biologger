@@ -3,8 +3,8 @@
 ## Nature de cette livraison
 Firmware ESP-IDF BoarTag révisé pour l'acquisition par rafales et le relais de
 rapports quotidiens entre tags. Le code conserve l'organisation du projet.
-Cette révision n'a pas été compilée avec ESP-IDF ni exécutée sur la carte dans
-cette session; elle ne constitue pas encore un binaire validé à flasher.
+Cette version n'a pas encore été compilée avec ESP-IDF ni exécutée sur la carte;
+elle ne constitue pas encore un binaire validé à flasher.
 
 Le seul code tiers hors ESP-IDF est le pilote Bosch BMI270 v2.113.0 : il est
 récupéré automatiquement par CMake depuis le dépôt officiel au premier build.
@@ -13,8 +13,8 @@ sa licence BSD-3-Clause se trouvent dans son dépôt; ils ne sont pas embarqués
 l'archive. Ce n'est pas une distribution hors ligne de la toolchain ou d'ESP-IDF.
 
 ## Compilation et paramètres de borne
-Cible ESP32-PICO-D4 / ESP32, interfaces d'ESP-IDF récentes (projet initial : 6.1.0).
-Installer et activer ESP-IDF, puis dans le dossier du projet :
+Cible ESP32-PICO-D4 / ESP32, ESP-IDF 6.1.1 (version fixée dans dependencies.lock).
+Installer et activer ESP-IDF, puis dans le dossier `firmware/` :
 
     idf.py set-target esp32
     idf.py menuconfig
@@ -32,7 +32,7 @@ l'ancienne mémoire sans sauvegarde. Le firmware n'efface jamais automatiquement
 une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
 
 ## Fonctionnement
-- Profil « 6 mois » (voir BUDGET_6_MOIS.md) : un réveil par période de rafale,
+- Profil « 6 mois » (voir firmware/BUDGET_6_MOIS.md) : un réveil par période de rafale,
   aligné sur l'UTC quand l'heure est connue. Deep sleep entre deux réveils.
 - Accéléromètre : 12,5 Hz, ±4 g, 125 échantillons (10 s) toutes les 600 s par défaut
   (`BOARTAG_BURST_PERIOD_S`, ancienne valeur 240 s). L'ESP32 est en light sleep
@@ -45,7 +45,9 @@ une NVS pleine ou invalide : il s'arrête plutôt que perdre les données.
 - Une connexion GATT engagée peut se poursuivre jusqu'à 20 s pour terminer un échange
   de rapports.
 - Le tag à ID inférieur initie la connexion; les deux tags échangent leurs rapports
-  quotidiens en attente par GATT.
+  quotidiens en attente par GATT. À vérifier sur carte : la connexion est lancée
+  pendant un scan actif, ce que NimBLE refuse normalement (BLE_HS_EBUSY) ; le relais
+  entre tags n'a donc peut-être jamais lieu en pratique.
 - Un rapport est acquitté chez l'émetteur seulement après l'enregistrement durable
   dans la file de relais du récepteur. Les tags gardent ainsi le rapport si la file
   du voisin est pleine ou si la liaison s'interrompt.
@@ -94,7 +96,7 @@ peut les faire perdre.
 Aucune alerte n'est envoyée. Une réponse 2xx vaut acquittement; le
 serveur doit stocker durablement avant de répondre et dédupliquer les
 rapports par id + time. Le rapport quotidien ne contient que id, time, gps, vedba,
-battery et contacts (voir CONTRAT_SERVEUR.md et main/report_json.cpp).
+battery et contacts (voir firmware/CONTRAT_SERVEUR.md et firmware/main/report_json.cpp).
 Le relais peut transmettre
 les rapports en attente vers un autre tag. Une session Wi-Fi quotidienne; les échecs
 sont repris au cycle quotidien suivant. Le Wi-Fi n'est allumé que si la balise de
@@ -122,7 +124,7 @@ acquisition continuent, GPS/Wi-Fi restent inhibés jusqu'à une mesure valide.
 Au-delà de 2450 mV sur l'ADC, qualité hors plage de meilleure précision; la mesure
 batterie est approximative et ne doit pas être interprétée comme un SOC fiable.
 La mesure doit être confrontée au multimètre avant de se fier aux coupures.
-Budget énergie (détail et calcul : BUDGET_6_MOIS.md, tools/budget_firmware.py) :
+Budget énergie (détail et calcul : firmware/BUDGET_6_MOIS.md, firmware/tools/budget_firmware.py) :
 pour 183 jours avec 850 mAh, le courant moyen doit rester sous 194 µA (4,65 mAh/j),
 ou 155 µA (3,72 mAh/j) avec 20 % de réserve. Le profil d'origine (rafale toutes les
 240 s CPU éveillé, cycle BLE toutes les ~36 s) était estimé à environ 254 mAh/j, soit

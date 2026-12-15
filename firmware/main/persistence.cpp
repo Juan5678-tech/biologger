@@ -25,7 +25,7 @@ template<class T>static bool load(const char *key,T &payload){
     return true;
 }
 void storeInit(){
-    // Ne JAMAIS effacer automatiquement une NVS pleine/corrompue : elle peut contenir une alerte.
+    // Ne JAMAIS effacer automatiquement une NVS pleine/corrompue : elle peut contenir des rapports non transmis.
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(nvs_open("boartag_v1",NVS_READWRITE,&handle));
 }
