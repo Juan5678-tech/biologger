@@ -126,8 +126,9 @@ Budget énergie (détail et calcul : BUDGET_6_MOIS.md, tools/budget_firmware.py)
 pour 183 jours avec 850 mAh, le courant moyen doit rester sous 194 µA (4,65 mAh/j),
 ou 155 µA (3,72 mAh/j) avec 20 % de réserve. Le profil d'origine (rafale toutes les
 240 s CPU éveillé, cycle BLE toutes les ~36 s) était estimé à environ 254 mAh/j, soit
-3 jours. Le profil 6 mois actuel est estimé à 3,0–4,4 mAh/j, soit 155 à 226 jours
-selon le courant de veille profonde (10 à 50 µA, NON mesuré) et la durée du GPS.
+3 jours. Le profil 6 mois actuel est estimé à 3,5–4,4 mAh/j, soit 155 à 197 jours,
+avec un GPS qui atteint chaque jour son délai maximal de 60 s, selon le courant de
+veille profonde (10 à 50 µA, NON mesuré). Avec un fix en 30 s : 3,0–3,9 mAh/j.
 Ces chiffres combinent des courants lus au multimètre (résolution de quelques mA) et
 des durées supposées : six mois ne sont pas démontrés. Mesurer la veille profonde et
 intégrer les phases avec un analyseur adapté avant tout déploiement.
